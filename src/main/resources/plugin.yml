@@ -1,0 +1,16 @@
+name: VMPCore
+version: 1.0.0
+main: com.vmp.core.VMPCore
+api-version: '26.2'
+author: VMP
+description: Custom VMP ranks, live player list and scoreboard.
+softdepend: [LuckPerms]
+permissions:
+  vmpcore.admin:
+    description: Allows reloading VMPCore.
+    default: op
+commands:
+  vmpcore:
+    description: VMPCore administration.
+    usage: /vmpcore reload
+    permission: vmpcore.admin
