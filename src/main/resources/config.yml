@@ -1,0 +1,71 @@
+# VMPCore settings
+update-interval-ticks: 40
+server-name: "VMP"
+tab:
+  header:
+    - "&6&lVMP"
+    - "&7Welcome to &eVMP"
+  footer:
+    - "&7Online: &f%online%&7/&f%max%"
+    - "&6play.vmp.example"
+scoreboard:
+  title: "&6&lVMP"
+  lines:
+    - "&8&m----------------"
+    - "&ePlayer: &f%player%"
+    - "&eRank: &f%rank%"
+    - "&eOnline: &f%online%&7/&f%max%"
+    - "&ePing: &f%ping%ms"
+    - "&8&m----------------"
+    - "&6play.vmp.example"
+# LuckPerms primary-group names are matched case-insensitively.
+# Change group values here if your existing LuckPerms group names differ.
+ranks:
+  owner:
+    group: "owner"
+    display: "&4&lOWNER"
+    weight: 100
+  coowner:
+    group: "coowner"
+    display: "&c&lCO-OWNER"
+    weight: 95
+  manager:
+    group: "manager"
+    display: "&6&lMANAGER"
+    weight: 90
+  admin:
+    group: "admin"
+    display: "&c&lADMIN"
+    weight: 85
+  moderator:
+    group: "moderator"
+    display: "&2&lMOD"
+    weight: 80
+  helper:
+    group: "helper"
+    display: "&a&lHELPER"
+    weight: 75
+  media:
+    group: "media"
+    display: "&d&lMEDIA"
+    weight: 70
+  nitrobooster:
+    group: "nitrobooster"
+    display: "&b&lNITRO"
+    weight: 65
+  mvp:
+    group: "mvp"
+    display: "&6&lMVP"
+    weight: 60
+  vip:
+    group: "vip"
+    display: "&e&lVIP"
+    weight: 50
+  member:
+    group: "member"
+    display: "&7MEMBER"
+    weight: 10
+  newmember:
+    group: "newmember"
+    display: "&8NEW"
+    weight: 0
