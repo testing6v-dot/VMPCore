@@ -293,8 +293,10 @@ public final class LocalBackupManager {
                     PosixFilePermission.OWNER_READ,
                     PosixFilePermission.OWNER_WRITE
             ));
-        } catch (UnsupportedOperationException | IOException ignored) {
-            // Some hosting filesystems do not expose POSIX permissions.
+        } catch (UnsupportedOperationException exception) {
+            logger.warning("This filesystem does not support POSIX key-file permissions; check the hosting file ACLs.");
+        } catch (IOException exception) {
+            logger.warning("Could not restrict local backup file permissions: " + exception.getMessage());
         }
     }
 
