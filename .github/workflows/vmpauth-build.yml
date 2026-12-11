@@ -1,0 +1,31 @@
+name: Build VMPAuth
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "VMPAuth/**"
+      - ".github/workflows/vmpauth-build.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+      - name: Build VMPAuth
+        run: mvn --batch-mode --no-transfer-progress -f VMPAuth/pom.xml clean package
+      - name: Upload VMPAuth JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: VMPAuth
+          path: VMPAuth/target/VMPAuth.jar
+          if-no-files-found: error
+          retention-days: 14
