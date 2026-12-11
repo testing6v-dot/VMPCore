@@ -51,6 +51,62 @@ class AuthDatabaseTest {
     }
 
     @Test
+    void resetCodeUpdatesOnlyTheBoundAccountAndCanOnlyBeUsedOnce() throws Exception {
+        AuthDatabase database = new AuthDatabase(temporaryDirectory.resolve("reset.sqlite"));
+        database.open();
+        try {
+            UUID playerId = UUID.randomUUID();
+            String inviteHash = AuthDatabase.hashInviteCode("register-first-account-12345");
+            assertTrue(database.createInvite("ResetPlayer", inviteHash, System.currentTimeMillis() + 60_000));
+            assertTrue(database.createAccountWithInvite(
+                    playerId, "ResetPlayer", "old-hash", inviteHash));
+            database.recordFailedLogin(playerId, 4, System.currentTimeMillis() + 300_000L);
+
+            String resetHash = AuthDatabase.hashInviteCode("one-time-reset-code-12345");
+            assertTrue(database.createPasswordResetToken(
+                    "ResetPlayer", resetHash, System.currentTimeMillis() + 60_000));
+
+            assertFalse(database.updatePasswordWithResetToken(
+                    UUID.randomUUID(), "ResetPlayer", "new-hash", resetHash));
+            assertFalse(database.updatePasswordWithResetToken(
+                    playerId, "ResetPlayer", "new-hash", AuthDatabase.hashInviteCode("wrong-code")));
+            assertTrue(database.updatePasswordWithResetToken(
+                    playerId, "ResetPlayer", "new-hash", resetHash));
+            assertFalse(database.updatePasswordWithResetToken(
+                    playerId, "ResetPlayer", "third-hash", resetHash));
+
+            AuthDatabase.Account account = database.find(playerId);
+            assertEquals("new-hash", account.passwordHash());
+            assertEquals(0, account.failedAttempts());
+            assertEquals(0L, account.lockedUntil());
+        } finally {
+            database.close();
+        }
+    }
+
+    @Test
+    void expiredResetCodeCannotChangePassword() throws Exception {
+        AuthDatabase database = new AuthDatabase(temporaryDirectory.resolve("expired-reset.sqlite"));
+        database.open();
+        try {
+            UUID playerId = UUID.randomUUID();
+            String inviteHash = AuthDatabase.hashInviteCode("register-expired-account-123");
+            assertTrue(database.createInvite("ExpiredPlayer", inviteHash, System.currentTimeMillis() + 60_000));
+            assertTrue(database.createAccountWithInvite(
+                    playerId, "ExpiredPlayer", "old-hash", inviteHash));
+
+            String resetHash = AuthDatabase.hashInviteCode("expired-reset-code-123456");
+            assertTrue(database.createPasswordResetToken(
+                    "ExpiredPlayer", resetHash, System.currentTimeMillis() - 1));
+            assertFalse(database.updatePasswordWithResetToken(
+                    playerId, "ExpiredPlayer", "new-hash", resetHash));
+            assertEquals("old-hash", database.find(playerId).passwordHash());
+        } finally {
+            database.close();
+        }
+    }
+
+    @Test
     void duplicateUsernameCannotBeRegisteredUnderAnotherUuid() throws Exception {
         AuthDatabase database = new AuthDatabase(temporaryDirectory.resolve("duplicate.sqlite"));
         database.open();
