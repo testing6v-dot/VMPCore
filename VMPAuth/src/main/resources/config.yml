@@ -3,7 +3,7 @@
 # No remote telemetry or data uploads are implemented.
 
 passwords:
-  minimum-length: 10
+  minimum-length: 12
   maximum-length: 64
   argon2id:
     memory-kib: 19456
