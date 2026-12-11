@@ -120,6 +120,8 @@ public final class AuthManager {
         if (sessionToken == null || canPlay(uuid)) {
             return;
         }
+        clearPending(uuid);
+        ui.clearLawsSession(uuid);
         submitWork(uuid, sessionToken, () -> {
             final boolean registered;
             try {
@@ -320,7 +322,28 @@ public final class AuthManager {
     private boolean validPassword(char[] password) {
         int minimum = plugin.getConfig().getInt("passwords.minimum-length", 12);
         int maximum = plugin.getConfig().getInt("passwords.maximum-length", 64);
-        return password.length >= minimum && password.length <= maximum;
+        if (password.length < minimum || password.length > maximum || password.length == 0) {
+            return false;
+        }
+
+        String normalized = new String(password).toLowerCase(java.util.Locale.ROOT);
+        for (String blocked : plugin.getConfig().getStringList("passwords.blocked")) {
+            if (blocked != null && normalized.equals(blocked.toLowerCase(java.util.Locale.ROOT))) {
+                return false;
+            }
+        }
+
+        boolean allSame = true;
+        boolean ascending = true;
+        boolean descending = true;
+        for (int index = 1; index < password.length; index++) {
+            char previous = password[index - 1];
+            char current = password[index];
+            allSame &= current == previous;
+            ascending &= current == previous + 1;
+            descending &= current == previous - 1;
+        }
+        return !allSame && !ascending && !descending;
     }
 
     private void completeRegistration(UUID uuid, String rawPassword, String username, String inviteCodeHash, UUID sessionToken) {
@@ -395,10 +418,14 @@ public final class AuthManager {
                         long seconds = Math.max(1, (account.lockedUntil() - now + 999) / 1000);
                         resultMessage = "محاولات كثيرة. جرّب بعد " + seconds + " ثانية.";
                     } else if (!PasswordHasher.verify(password, account.passwordHash())) {
-                        int attempts = account.failedAttempts() + 1;
-                        int maximum = plugin.getConfig().getInt("login.max-failed-attempts", 5);
+                        int attempts = account.lockedUntil() > 0
+                                ? 1 : Math.min(Integer.MAX_VALUE, account.failedAttempts() + 1);
+                        int maximum = Math.max(1,
+                                Math.min(20, plugin.getConfig().getInt("login.max-failed-attempts", 5)));
+                        long lockoutSeconds = Math.max(30L,
+                                Math.min(3600L, plugin.getConfig().getLong("login.lockout-seconds", 300L)));
                         long lockUntil = attempts >= maximum
-                                ? now + plugin.getConfig().getLong("login.lockout-seconds", 300) * 1000L
+                                ? now + lockoutSeconds * 1000L
                                 : 0L;
                         database.recordFailedLogin(uuid, attempts, lockUntil);
                         resultMessage = "كلمة المرور غير صحيحة.";
