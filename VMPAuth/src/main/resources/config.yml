@@ -38,4 +38,3 @@ laws:
 backup:
   interval-minutes: 10
   keep-count: 144
-  encrypt-local-backups: true
