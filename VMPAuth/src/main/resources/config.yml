@@ -13,6 +13,10 @@ passwords:
 login:
   max-failed-attempts: 5
   lockout-seconds: 300
+  # Disconnect players who do not finish authentication within this time.
+  timeout-seconds: 120
+  # Remind unauthenticated players to reopen the VMPAuth menu.
+  reminder-interval-seconds: 20
 
 laws:
   version: 1
