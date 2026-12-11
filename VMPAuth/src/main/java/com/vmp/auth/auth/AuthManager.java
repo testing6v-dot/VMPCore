@@ -8,8 +8,6 @@ import com.vmp.auth.ui.AuthUi;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.UUID;
@@ -182,9 +180,7 @@ public final class AuthManager {
             }
             case REGISTER_CONFIRM -> {
                 char[] confirm = input.toCharArray();
-                boolean matches = MessageDigest.isEqual(
-                        new String(current.firstPassword).getBytes(StandardCharsets.UTF_8),
-                        new String(confirm).getBytes(StandardCharsets.UTF_8));
+                boolean matches = constantTimeEquals(current.firstPassword, confirm);
                 Arrays.fill(confirm, '\0');
                 if (!matches) {
                     current.clear();
@@ -215,9 +211,7 @@ public final class AuthManager {
 
         char[] first = password.toCharArray();
         char[] second = confirmation.toCharArray();
-        boolean matches = MessageDigest.isEqual(
-                new String(first).getBytes(StandardCharsets.UTF_8),
-                new String(second).getBytes(StandardCharsets.UTF_8));
+        boolean matches = constantTimeEquals(first, second);
         Arrays.fill(second, '\0');
         if (!validPassword(first) || !matches) {
             Arrays.fill(first, '\0');
@@ -233,6 +227,17 @@ public final class AuthManager {
             return;
         }
         completeLogin(uuid, password, username, sessionToken);
+    }
+
+    private static boolean constantTimeEquals(char[] left, char[] right) {
+        int difference = left.length ^ right.length;
+        int length = Math.max(left.length, right.length);
+        for (int index = 0; index < length; index++) {
+            char a = index < left.length ? left[index] : 0;
+            char b = index < right.length ? right[index] : 0;
+            difference |= a ^ b;
+        }
+        return difference == 0;
     }
 
     private boolean validPassword(char[] password) {
