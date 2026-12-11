@@ -82,9 +82,15 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length >= 1 && args[0].equalsIgnoreCase("invite")) {
-            if (sender instanceof Player player && !player.hasPermission("vmpauth.admin")) {
-                sender.sendMessage("§cليس لديك صلاحية لهذا الأمر.");
-                return true;
+            if (sender instanceof Player player) {
+                if (!authManager.canPlay(player.getUniqueId())) {
+                    sender.sendMessage("§cسجّل الدخول أولًا قبل استخدام أوامر الإدارة.");
+                    return true;
+                }
+                if (!player.hasPermission("vmpauth.admin")) {
+                    sender.sendMessage("§cليس لديك صلاحية لهذا الأمر.");
+                    return true;
+                }
             }
             if (args.length < 2 || args.length > 3) {
                 sender.sendMessage("§eالاستخدام: /vmpauth invite <اسم_اللاعب> [مدة_بالساعات]");
@@ -109,32 +115,46 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
                 sender.sendMessage("§cالمدة المسموحة من ساعة واحدة إلى 168 ساعة.");
                 return true;
             }
-            try {
-                if (database.hasUsername(targetName)) {
-                    sender.sendMessage("§cاللاعب ده عنده حساب مسجل بالفعل.");
-                    return true;
+            byte[] random = new byte[24];
+            new SecureRandom().nextBytes(random);
+            String code = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+            java.util.Arrays.fill(random, (byte) 0);
+            String codeHash = AuthDatabase.hashInviteCode(code);
+            long expiresAt = System.currentTimeMillis() + hours * 60L * 60L * 1000L;
+            long inviteHours = hours;
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                try {
+                    if (database.hasUsername(targetName)) {
+                        Bukkit.getScheduler().runTask(this,
+                                () -> sender.sendMessage("§cاللاعب ده عنده حساب مسجل بالفعل."));
+                        return;
+                    }
+                    database.createInvite(targetName, codeHash, expiresAt);
+                    Bukkit.getScheduler().runTask(this, () -> {
+                        sender.sendMessage("§aتم إنشاء دعوة تسجيل للاعب §f" + targetName + "§a.");
+                        sender.sendMessage("§eالكود (ابعته للاعب على الخاص فقط): §f" + code);
+                        sender.sendMessage("§7صالح لمدة " + inviteHours + " ساعة، ويُستخدم مرة واحدة.");
+                    });
+                } catch (SQLException exception) {
+                    getLogger().severe("Could not create a registration invitation: " + exception.getMessage());
+                    Bukkit.getScheduler().runTask(this,
+                            () -> sender.sendMessage("§cتعذر إنشاء الدعوة بسبب مشكلة في قاعدة البيانات."));
                 }
-                byte[] random = new byte[24];
-                new SecureRandom().nextBytes(random);
-                String code = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-                java.util.Arrays.fill(random, (byte) 0);
-                long expiresAt = System.currentTimeMillis() + hours * 60L * 60L * 1000L;
-                database.createInvite(targetName, AuthDatabase.hashInviteCode(code), expiresAt);
-                sender.sendMessage("§aتم إنشاء دعوة تسجيل للاعب §f" + targetName + "§a.");
-                sender.sendMessage("§eالكود (ابعته للاعب على الخاص فقط): §f" + code);
-                sender.sendMessage("§7صالح لمدة " + hours + " ساعة، ويُستخدم مرة واحدة.");
-            } catch (SQLException exception) {
-                getLogger().severe("Could not create a registration invitation: " + exception.getMessage());
-                sender.sendMessage("§cتعذر إنشاء الدعوة بسبب مشكلة في قاعدة البيانات.");
-            }
+            });
             return true;
         }
 
         if (args.length >= 2 && args[0].equalsIgnoreCase("backup")
                 && args[1].equalsIgnoreCase("now")) {
-            if (sender instanceof Player player && !player.hasPermission("vmpauth.admin")) {
-                player.sendMessage("§cليس لديك صلاحية لهذا الأمر.");
-                return true;
+            if (sender instanceof Player player) {
+                if (!authManager.canPlay(player.getUniqueId())) {
+                    player.sendMessage("§cسجّل الدخول أولًا قبل استخدام أوامر الإدارة.");
+                    return true;
+                }
+                if (!player.hasPermission("vmpauth.admin")) {
+                    player.sendMessage("§cليس لديك صلاحية لهذا الأمر.");
+                    return true;
+                }
             }
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
                 try {
