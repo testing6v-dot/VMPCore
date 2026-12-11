@@ -1,6 +1,5 @@
 package com.vmp.auth.security;
 
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -47,41 +46,48 @@ public final class PasswordHasher {
         if (encoded == null || encoded.length() > 512) {
             return false;
         }
-        String[] parts = encoded.split("\\$");
-        if (parts.length != 5 || !"argon2id".equals(parts[0]) || !"v=19".equals(parts[1])) {
-            return false;
-        }
 
-        Matcher matcher = HEADER.matcher(parts[2]);
-        if (!matcher.matches()) {
-            return false;
-        }
-
+        byte[] salt = null;
+        byte[] expected = null;
+        byte[] actual = null;
         try {
+            String[] parts = encoded.split("\\$");
+            if (parts.length != 5 || !"argon2id".equals(parts[0]) || !"v=19".equals(parts[1])) {
+                return false;
+            }
+
+            Matcher matcher = HEADER.matcher(parts[2]);
+            if (!matcher.matches()) {
+                return false;
+            }
+
             int memoryKiB = Integer.parseInt(matcher.group(1));
             int iterations = Integer.parseInt(matcher.group(2));
             int parallelism = Integer.parseInt(matcher.group(3));
-            byte[] salt = Base64.getDecoder().decode(parts[3]);
-            byte[] expected = Base64.getDecoder().decode(parts[4]);
+            salt = Base64.getDecoder().decode(parts[3]);
+            expected = Base64.getDecoder().decode(parts[4]);
+
             if (salt.length < 16 || salt.length > 64 || expected.length != HASH_BYTES
                     || memoryKiB < 8192 || memoryKiB > 65536
                     || iterations < 1 || iterations > 5
                     || parallelism != 1) {
-                java.util.Arrays.fill(salt, (byte) 0);
-                java.util.Arrays.fill(expected, (byte) 0);
                 return false;
             }
 
-            byte[] actual = derive(password, salt, memoryKiB, iterations, parallelism);
-            try {
-                return MessageDigest.isEqual(expected, actual);
-            } finally {
-                java.util.Arrays.fill(actual, (byte) 0);
-                java.util.Arrays.fill(expected, (byte) 0);
-                java.util.Arrays.fill(salt, (byte) 0);
-            }
+            actual = derive(password, salt, memoryKiB, iterations, parallelism);
+            return MessageDigest.isEqual(expected, actual);
         } catch (IllegalArgumentException ex) {
             return false;
+        } finally {
+            if (actual != null) {
+                java.util.Arrays.fill(actual, (byte) 0);
+            }
+            if (expected != null) {
+                java.util.Arrays.fill(expected, (byte) 0);
+            }
+            if (salt != null) {
+                java.util.Arrays.fill(salt, (byte) 0);
+            }
         }
     }
 
