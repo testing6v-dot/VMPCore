@@ -4,6 +4,7 @@ import com.vmp.auth.VMPAuthPlugin;
 import com.vmp.auth.auth.AuthManager;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -74,11 +75,12 @@ public final class AuthUi {
         CustomForm.Builder builder = CustomForm.builder()
                 .title("VMP • Secure Access")
                 .label("مرحبًا بك في VMP. بيانات الحساب محفوظة محليًا.");
+        String username = player.getName();
         if (registered) {
             builder.input("كلمة المرور", "اكتب كلمة مرور حسابك", "");
             builder.validResultHandler(response -> {
                 String password = response.next();
-                authManager.submitBedrockLogin(uuid, password);
+                authManager.submitBedrockLogin(uuid, username, password);
             });
         } else {
             builder.input("كلمة المرور الجديدة", "من 12 إلى 64 حرفًا", "")
@@ -86,7 +88,7 @@ public final class AuthUi {
             builder.validResultHandler(response -> {
                 String password = response.next();
                 String confirmation = response.next();
-                authManager.submitBedrockRegistration(uuid, password, confirmation);
+                authManager.submitBedrockRegistration(uuid, username, password, confirmation);
             });
         }
         builder.closedOrInvalidResultHandler(() -> {
@@ -111,7 +113,7 @@ public final class AuthUi {
         List<String> lines = plugin.getConfig().getStringList("laws.lines");
         List<Component> lore = new ArrayList<>();
         for (String line : lines) {
-            lore.add(Component.text("§7" + line));
+            lore.add(LegacyComponentSerializer.legacySection().deserialize("§7" + line));
         }
         inventory.setItem(13, item(Material.BOOK, "§eقوانين VMP", lore));
         inventory.setItem(29, item(Material.LIME_WOOL, "§aأوافق على القوانين",
@@ -210,7 +212,7 @@ public final class AuthUi {
     private ItemStack item(Material material, String name, String... loreLines) {
         List<Component> lore = new ArrayList<>();
         for (String line : loreLines) {
-            lore.add(Component.text(line));
+            lore.add(LegacyComponentSerializer.legacySection().deserialize(line));
         }
         return item(material, name, lore);
     }
@@ -218,7 +220,7 @@ public final class AuthUi {
     private ItemStack item(Material material, String name, List<Component> lore) {
         ItemStack stack = new ItemStack(material);
         ItemMeta meta = stack.getItemMeta();
-        meta.displayName(Component.text(name));
+        meta.displayName(LegacyComponentSerializer.legacySection().deserialize(name));
         meta.lore(lore);
         stack.setItemMeta(meta);
         return stack;
