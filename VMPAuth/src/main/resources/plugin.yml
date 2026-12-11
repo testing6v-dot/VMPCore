@@ -1,0 +1,20 @@
+name: VMPAuth
+version: 0.1.0
+main: com.vmp.auth.VMPAuthPlugin
+api-version: '26.2'
+load: POSTWORLD
+authors: [VMP Team]
+description: Local-first authentication and laws acceptance for VMP.
+softdepend: [floodgate]
+commands:
+  vmpauth:
+    description: Open the VMP secure account menu.
+    usage: /vmpauth
+    permission: vmpauth.use
+permissions:
+  vmpauth.use:
+    description: Allows a player to open their authentication menu.
+    default: true
+  vmpauth.admin:
+    description: Allows local VMPAuth maintenance commands.
+    default: op
