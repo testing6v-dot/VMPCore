@@ -256,8 +256,7 @@ public final class AuthDatabase implements AutoCloseable {
 
             boolean previousAutoCommit = connection.getAutoCommit();
             connection.setAutoCommit(false);
-            try (Statement insertCheck = connection.createStatement();
-                 ResultSet rows = sourceStatement.executeQuery(query);
+            try (ResultSet rows = sourceStatement.executeQuery(query);
                  PreparedStatement exists = connection.prepareStatement(
                          "SELECT 1 FROM accounts WHERE player_uuid = ? OR username = ? COLLATE NOCASE LIMIT 1");
                  PreparedStatement insert = connection.prepareStatement(
