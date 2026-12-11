@@ -1,36 +1,64 @@
 # VMPAuth
 
-A standalone authentication and laws-acceptance plugin for the VMP Paper server.
+A standalone local-first authentication and laws-acceptance plugin for the VMP Paper server.
 
 ## Target environment
 
 - Java 25
-- Paper 26.2 API
-- Java Edition clients through Paper
-- Bedrock Edition clients through Floodgate forms
-- ViaVersion and Geyser handle supported client protocol compatibility; this plugin does not replace them.
+- Paper 26.2 (tested target API: build 135)
+- Java Edition clients supported by the installed ViaVersion stack
+- Bedrock Edition clients supported by Geyser/Floodgate
+- Floodgate is a required runtime dependency for the Bedrock forms.
+- The plugin targets Paper 26.2; it does not make every server version compatible.
 
-## Local data policy
+## Features in this development branch
 
-VMPAuth stores only:
-- Player UUID and current player name
-- Argon2id password hash (never the original password)
+- Separate Java inventory GUI and native Bedrock Floodgate forms.
+- Registration, password confirmation, and login required on every connection.
+- A per-connection token prevents an old async login/form response from authenticating a later reconnect.
+- Unauthenticated players cannot move, chat, run ordinary commands, interact, build, drop/pick up items, switch hand items, or damage entities.
+- Laws agreement is stored by UUID and version. A new laws version requires a new agreement.
+- Bounded background worker queue and serialized per-player authentication operations.
+- Five failed password attempts trigger a temporary lockout.
+- No session is remembered after disconnect.
+
+## Password protection
+
+- Passwords are stored only as Argon2id hashes with an independent random 16-byte salt.
+- Default Argon2id costs: 19,456 KiB memory, 2 iterations, 1 lane.
+- The current minimum password length is 12 characters; maximum is 64.
+- Passwords are never written to the plugin logs or stored in the SQLite database as plaintext.
+
+The Argon2id defaults meet the minimum parameter set in the OWASP Password Storage guidance. Benchmark the parameters on the actual host before production because password hashing intentionally consumes CPU and memory.
+
+## Data stored locally
+
+VMPAuth stores only authentication-related records:
+- Player UUID and current username
+- Argon2id password hash
 - Registration and last-login timestamps
-- Failed-login counter and temporary lockout
+- Failed-login count and temporary lockout timestamp
 - Accepted laws version and acceptance timestamp
 
-It does not need to store player IP addresses, Bedrock XUIDs, inventories, worlds, chat history, or data from other plugins. It has no remote telemetry or automatic cloud upload.
+It does not store IP addresses, chat history, inventories, worlds, Bedrock XUIDs, or data from other plugins.
 
-## Local backup plan
+## Local-only backup
 
-Backups are stored under the plugin data folder in an encrypted local-only format. The encryption key is generated locally and kept separately from the backup files. Backup files use authenticated AES-GCM encryption. The database uses SQLite and is snapshotted only after a checkpoint while VMPAuth database operations are synchronized.
+- SQLite account database only; no worlds or other plugin data.
+- AES-256-GCM authenticated encryption with a random 32-byte local key.
+- Key file: `plugins/VMPAuth/backup.key`.
+- Encrypted backups: `plugins/VMPAuth/backups/*.vmpabk`.
+- A verified backup is created at startup, then every 10 minutes, and after account registration or laws acceptance.
+- Default retention: 144 backup files.
+- Each new backup is decrypted and checked with SQLite `PRAGMA integrity_check` before it is published.
+- On startup, a missing/corrupt database is restored only from an authenticated backup that passes integrity check. If no valid backup exists, the plugin stops instead of silently creating an empty account database.
 
-The key and backups are still files on the hosting provider's storage. A hosting administrator with filesystem access may be able to access both; local encryption is not protection against a fully privileged server or host attacker. Copy the key and backups to a separately controlled safe location only if off-host disaster recovery is later required.
-
-## Important deployment warning
-
-Do not install this alongside AuthMe yet. VMPAuth is being developed and tested on a separate Git branch. Keep the current AuthMe data untouched until a tested migration plan exists. Test with a second server first.
+The backup key and encrypted backups are both stored on the same hosting filesystem because this branch is configured as local-only. This protects against some database-file corruption, but it cannot protect against loss of the entire hosting storage or an administrator who can read both the key and backup files. Do not delete `backup.key`; without it, old backups cannot be decrypted. If the live database is healthy but the key is lost, the plugin creates a new key and warns that old backups are no longer usable.
 
 ## Build
 
-The GitHub Actions workflow builds this module using Java 25. The resulting artifact is named VMPAuth.jar.
+The workflow `.github/workflows/vmpauth-build.yml` builds this module with Java 25. On a successful GitHub Actions run, download the artifact named `VMPAuth`; it contains `VMPAuth.jar`.
+
+## Deployment warning
+
+This branch is under development and has not been verified on a live server. Do not install it on the production VMP server yet, and do not run it alongside AuthMe. Test it on a separate Paper server first. There is no AuthMe account migration in this version; keep the AuthMe SQLite database unchanged until a migration is implemented and tested.
