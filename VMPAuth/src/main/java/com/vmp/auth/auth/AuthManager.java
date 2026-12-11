@@ -83,6 +83,7 @@ public final class AuthManager {
         UUID uuid = player.getUniqueId();
         UUID sessionToken = UUID.randomUUID();
         sessions.put(uuid, sessionToken);
+        ui.clearLawsSession(uuid);
         authenticated.remove(uuid);
         clearPending(uuid);
 
@@ -399,6 +400,7 @@ public final class AuthManager {
             if (player != null && player.isOnline() && isCurrentSession(uuid, sessionToken)) {
                 authenticated.add(uuid);
                 clearPending(uuid);
+                ui.clearLawsSession(uuid);
                 player.sendMessage("§aتم تسجيل الدخول والموافقة على القوانين. أهلاً بك في VMP!");
             }
         });
@@ -484,6 +486,7 @@ public final class AuthManager {
     }
 
     public void onQuit(UUID uuid) {
+        ui.clearLawsSession(uuid);
         sessions.remove(uuid);
         authenticated.remove(uuid);
         clearPending(uuid);
