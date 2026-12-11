@@ -75,3 +75,18 @@ The workflow `.github/workflows/vmpauth-build.yml` builds this module with Java 
 ## Deployment warning
 
 This branch is under development and has not been verified on a live server. Do not install it on the production VMP server yet, and do not run it alongside AuthMe. Test it on a separate Paper server first. The invitation flow and account creation transaction must pass the build and an isolated end-to-end test before deployment. There is no AuthMe account migration in this version; keep the AuthMe SQLite database unchanged until a migration is implemented and tested.
+
+## Pre-deployment test checklist
+
+Run these checks on a disposable Paper server with Floodgate installed, never on the live VMP server:
+
+1. Start the server and confirm VMPAuth enables without errors.
+2. Run `/vmpauth invite TestPlayer` from console and confirm one code is returned.
+3. Join as `TestPlayer`, submit the invitation, set and confirm a password, then accept the laws.
+4. Disconnect and reconnect; verify the password is required.
+5. Attempt a second registration with the consumed invitation; it must fail.
+6. Create a second invitation with a short expiry and verify it is rejected after expiry.
+7. Run `/vmpauth backup now`, stop the test server, and verify a clean restart and recovery from a deliberately copied test backup.
+8. Repeat registration and login using a Bedrock test account through Floodgate.
+
+Do not copy production account databases into a test environment. Do not deploy alongside AuthMe. A successful Maven build alone is not proof that these runtime checks passed.
