@@ -58,6 +58,13 @@ public final class AuthDatabase implements AutoCloseable {
                     )
                     """);
             statement.execute("CREATE INDEX IF NOT EXISTS idx_accounts_username ON accounts(username)");
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS registration_invites (
+                      username TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,
+                      code_hash TEXT NOT NULL UNIQUE,
+                      expires_at INTEGER NOT NULL
+                    )
+                    """);
         }
     }
 
@@ -84,6 +91,95 @@ public final class AuthDatabase implements AutoCloseable {
             statement.setString(3, passwordHash);
             statement.setLong(4, now);
             return statement.executeUpdate() == 1;
+        }
+    }
+
+    public static String hashInviteCode(String code) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(code.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
+    public synchronized boolean createInvite(String username, String codeHash, long expiresAt)
+            throws SQLException {
+        requireOpen();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "INSERT OR REPLACE INTO registration_invites(username, code_hash, expires_at) VALUES(?,?,?)")) {
+            statement.setString(1, username);
+            statement.setString(2, codeHash);
+            statement.setLong(3, expiresAt);
+            return statement.executeUpdate() == 1;
+        }
+    }
+
+    public synchronized boolean hasUsername(String username) throws SQLException {
+        requireOpen();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT 1 FROM accounts WHERE username = ? COLLATE NOCASE LIMIT 1")) {
+            statement.setString(1, username);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next();
+            }
+        }
+    }
+
+    /**
+     * The invite is checked, the account is inserted and the invite is consumed
+     * in one SQLite transaction. A code cannot be reused by concurrent attempts.
+     */
+    public synchronized boolean createAccountWithInvite(
+            UUID uuid, String username, String passwordHash, String inviteCodeHash) throws SQLException {
+        requireOpen();
+        boolean previousAutoCommit = connection.getAutoCommit();
+        connection.setAutoCommit(false);
+        try {
+            try (PreparedStatement invite = connection.prepareStatement(
+                    "SELECT 1 FROM registration_invites WHERE username = ? COLLATE NOCASE " +
+                            "AND code_hash = ? AND expires_at > ?")) {
+                invite.setString(1, username);
+                invite.setString(2, inviteCodeHash);
+                invite.setLong(3, System.currentTimeMillis());
+                try (ResultSet result = invite.executeQuery()) {
+                    if (!result.next()) {
+                        connection.rollback();
+                        return false;
+                    }
+                }
+            }
+
+            long now = System.currentTimeMillis();
+            try (PreparedStatement account = connection.prepareStatement(
+                    "INSERT INTO accounts(player_uuid, username, password_hash, registered_at) VALUES(?,?,?,?)")) {
+                account.setString(1, uuid.toString());
+                account.setString(2, username);
+                account.setString(3, passwordHash);
+                account.setLong(4, now);
+                if (account.executeUpdate() != 1) {
+                    connection.rollback();
+                    return false;
+                }
+            }
+
+            try (PreparedStatement consume = connection.prepareStatement(
+                    "DELETE FROM registration_invites WHERE username = ? COLLATE NOCASE AND code_hash = ?")) {
+                consume.setString(1, username);
+                consume.setString(2, inviteCodeHash);
+                if (consume.executeUpdate() != 1) {
+                    connection.rollback();
+                    return false;
+                }
+            }
+            connection.commit();
+            return true;
+        } catch (SQLException exception) {
+            connection.rollback();
+            throw exception;
+        } finally {
+            connection.setAutoCommit(previousAutoCommit);
         }
     }
 
