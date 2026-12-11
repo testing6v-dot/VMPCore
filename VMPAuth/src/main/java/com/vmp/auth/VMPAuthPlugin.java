@@ -81,16 +81,36 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length == 1 && args[0].equalsIgnoreCase("logout")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage("This command can only be used by a player.");
+                return true;
+            }
+            authManager.logout(player);
+            return true;
+        }
+
+        if (args.length == 1 && args[0].equalsIgnoreCase("password")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage("This command can only be used by a player.");
+                return true;
+            }
+            authManager.beginChangePassword(player);
+            return true;
+        }
+
         if (args.length >= 1 && args[0].equalsIgnoreCase("invite")) {
-            if (sender instanceof Player player) {
-                if (!authManager.canPlay(player.getUniqueId())) {
-                    sender.sendMessage("§cسجّل الدخول أولًا قبل استخدام أوامر الإدارة.");
-                    return true;
-                }
-                if (!player.hasPermission("vmpauth.admin")) {
-                    sender.sendMessage("§cليس لديك صلاحية لهذا الأمر.");
-                    return true;
-                }
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage("§cلأمان كود الدعوة، استخدم الأمر من داخل اللعبة بعد تسجيل الدخول.");
+                return true;
+            }
+            if (!authManager.canPlay(player.getUniqueId())) {
+                sender.sendMessage("§cسجّل الدخول أولًا قبل استخدام أوامر الإدارة.");
+                return true;
+            }
+            if (!player.hasPermission("vmpauth.admin")) {
+                sender.sendMessage("§cليس لديك صلاحية لهذا الأمر.");
+                return true;
             }
             if (args.length < 2 || args.length > 3) {
                 sender.sendMessage("§eالاستخدام: /vmpauth invite <اسم_اللاعب> [مدة_بالساعات]");
@@ -173,7 +193,7 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
         }
 
         if (!(sender instanceof Player player)) {
-            sender.sendMessage("Usage: /vmpauth | /vmpauth invite <player> [hours] | /vmpauth backup now");
+            sender.sendMessage("Usage: /vmpauth | /vmpauth password | /vmpauth logout | /vmpauth invite <player> [hours] | /vmpauth backup now");
             return true;
         }
 
