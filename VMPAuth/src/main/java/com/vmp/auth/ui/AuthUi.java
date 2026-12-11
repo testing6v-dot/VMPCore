@@ -81,7 +81,7 @@ public final class AuthUi {
                 authManager.submitBedrockLogin(uuid, password);
             });
         } else {
-            builder.input("كلمة المرور الجديدة", "من 10 إلى 64 حرفًا", "")
+            builder.input("كلمة المرور الجديدة", "من 12 إلى 64 حرفًا", "")
                     .input("تأكيد كلمة المرور", "اكتبها مرة أخرى", "");
             builder.validResultHandler(response -> {
                 String password = response.next();
