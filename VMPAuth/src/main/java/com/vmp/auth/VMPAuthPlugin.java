@@ -50,7 +50,8 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
             }
             getCommand("vmpauth").setExecutor(this);
 
-            long intervalMinutes = Math.max(1L, getConfig().getLong("backup.interval-minutes", 10L));
+            long intervalMinutes = Math.max(1L,
+                    Math.min(10080L, getConfig().getLong("backup.interval-minutes", 10L)));
             long intervalTicks = intervalMinutes * 60L * 20L;
             getServer().getScheduler().runTaskTimerAsynchronously(this, this::createScheduledBackup,
                     intervalTicks, intervalTicks);
@@ -67,15 +68,34 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
 
     @Override
     public void onDisable() {
-        if (authManager != null) {
-            authManager.shutdown();
-        }
-        if (database != null) {
+        getServer().getScheduler().cancelTasks(this);
+
+        boolean workersStopped = authManager == null || authManager.shutdown();
+        boolean backupIdle = true;
+        if (backups != null) {
             try {
-                database.close();
-            } catch (SQLException exception) {
-                getLogger().severe("Could not close the VMPAuth database cleanly: " + exception.getMessage());
+                backupIdle = backups.awaitIdle(15000L);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                backupIdle = false;
             }
+        }
+
+        if (database != null) {
+            if (workersStopped && backupIdle) {
+                try {
+                    database.close();
+                } catch (SQLException exception) {
+                    getLogger().severe("Could not close the VMPAuth database cleanly: " + exception.getMessage());
+                }
+            } else {
+                getLogger().severe("VMPAuth could not confirm that all workers/backups stopped. "
+                        + "SQLite was left open rather than risking a concurrent close.");
+            }
+        }
+
+        if (backups != null && backupIdle) {
+            backups.close();
         }
     }
 
