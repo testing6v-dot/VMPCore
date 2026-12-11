@@ -9,12 +9,8 @@ depend: [floodgate]
 commands:
   vmpauth:
     description: Open the VMP secure account menu.
-    usage: /vmpauth | /vmpauth invite <player> [hours] | /vmpauth backup now
-    permission: vmpauth.use
+    usage: /vmpauth | /vmpauth password | /vmpauth logout | /vmpauth invite <player> [hours] | /vmpauth backup now
 permissions:
-  vmpauth.use:
-    description: Allows a player to open their authentication menu.
-    default: true
   vmpauth.admin:
     description: Allows local VMPAuth maintenance commands.
     default: op
