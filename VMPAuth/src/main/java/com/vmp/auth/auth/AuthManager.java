@@ -13,14 +13,16 @@ import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Authentication state is in memory only. Every new connection must authenticate again.
+ * Authentication state is in memory only. Every new connection gets a unique
+ * session token and must authenticate again; callbacks from old connections
+ * cannot authenticate a later reconnect.
  */
 public final class AuthManager {
     private enum InputStep {
@@ -33,11 +35,13 @@ public final class AuthManager {
         private final InputStep step;
         private final char[] firstPassword;
         private final String username;
+        private final UUID sessionToken;
 
-        private PendingInput(InputStep step, char[] firstPassword, String username) {
+        private PendingInput(InputStep step, char[] firstPassword, String username, UUID sessionToken) {
             this.step = step;
             this.firstPassword = firstPassword;
             this.username = username;
+            this.sessionToken = sessionToken;
         }
 
         private void clear() {
@@ -53,15 +57,16 @@ public final class AuthManager {
     private final AuthUi ui;
     private final ThreadPoolExecutor workers;
     private final ConcurrentHashMap<UUID, PendingInput> pending = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, UUID> sessions = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> authenticated = ConcurrentHashMap.newKeySet();
     private final Object[] accountLocks = new Object[64];
 
     public AuthManager(VMPAuthPlugin plugin, AuthDatabase database, LocalBackupManager backups, AuthUi ui) {
         this.plugin = plugin;
         this.database = database;
-        Arrays.setAll(accountLocks, ignored -> new Object());
         this.backups = backups;
         this.ui = ui;
+        Arrays.setAll(accountLocks, ignored -> new Object());
         this.workers = new ThreadPoolExecutor(
                 2, 2, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(32),
@@ -76,27 +81,42 @@ public final class AuthManager {
 
     public void onJoin(Player player) {
         UUID uuid = player.getUniqueId();
+        UUID sessionToken = UUID.randomUUID();
+        sessions.put(uuid, sessionToken);
         authenticated.remove(uuid);
         clearPending(uuid);
-        if (!submitWork(uuid, () -> {
+
+        if (!submitWork(uuid, sessionToken, () -> {
             boolean registered;
             try {
                 registered = database.find(uuid) != null;
             } catch (SQLException exception) {
                 plugin.getLogger().severe("Could not read local account data. Login is blocked for safety.");
                 plugin.getLogger().severe(exception.getMessage());
-                kickForStorageFailure(uuid);
+                kickForStorageFailure(uuid, sessionToken);
+                return;
+            }
+
+            if (!isCurrentSession(uuid, sessionToken)) {
                 return;
             }
             Bukkit.getScheduler().runTask(plugin, () -> {
                 Player current = Bukkit.getPlayer(uuid);
-                if (current != null && current.isOnline()) {
+                if (current != null && current.isOnline() && isCurrentSession(uuid, sessionToken)) {
                     ui.openMain(current, registered);
                 }
             });
         })) {
-            kickForStorageFailure(uuid);
+            kickForStorageFailure(uuid, sessionToken);
         }
+    }
+
+    public UUID sessionToken(UUID uuid) {
+        return sessions.get(uuid);
+    }
+
+    public boolean isCurrentSession(UUID uuid, UUID sessionToken) {
+        return sessionToken != null && sessionToken.equals(sessions.get(uuid));
     }
 
     public boolean canPlay(UUID uuid) {
@@ -108,27 +128,41 @@ public final class AuthManager {
     }
 
     public void beginRegister(Player player) {
-        setPending(player.getUniqueId(), new PendingInput(InputStep.REGISTER_PASSWORD, null, player.getName()));
+        UUID uuid = player.getUniqueId();
+        UUID sessionToken = sessions.get(uuid);
+        if (sessionToken == null) {
+            return;
+        }
+        setPending(uuid, new PendingInput(InputStep.REGISTER_PASSWORD, null, player.getName(), sessionToken));
         ui.promptChat(player, "اكتب كلمة مرور جديدة في الشات. رسالتك هتتمنع من الظهور للآخرين.");
     }
 
     public void beginLogin(Player player) {
-        setPending(player.getUniqueId(), new PendingInput(InputStep.LOGIN_PASSWORD, null, player.getName()));
+        UUID uuid = player.getUniqueId();
+        UUID sessionToken = sessions.get(uuid);
+        if (sessionToken == null) {
+            return;
+        }
+        setPending(uuid, new PendingInput(InputStep.LOGIN_PASSWORD, null, player.getName(), sessionToken));
         ui.promptChat(player, "اكتب كلمة مرور حسابك في الشات. رسالتك هتتمنع من الظهور للآخرين.");
     }
 
     /**
-     * Called from Paper's asynchronous chat event after the listener cancels the message.
+     * Called after the Paper chat event is cancelled. VMPAuth never broadcasts or logs this input.
      */
     public boolean consumeChatInput(UUID uuid, String input) {
         PendingInput current = pending.remove(uuid);
         if (current == null) {
             return false;
         }
+        if (!isCurrentSession(uuid, current.sessionToken)) {
+            current.clear();
+            return true;
+        }
         if (input.length() > plugin.getConfig().getInt("passwords.maximum-length", 64)) {
             current.clear();
-            tell(uuid, "الحد الأقصى لطول كلمة المرور 64 حرفًا.");
-            reopen(uuid);
+            tell(uuid, current.sessionToken, "الحد الأقصى لطول كلمة المرور 64 حرفًا.");
+            reopen(uuid, current.sessionToken);
             return true;
         }
 
@@ -137,40 +171,47 @@ public final class AuthManager {
                 char[] first = input.toCharArray();
                 if (!validPassword(first)) {
                     Arrays.fill(first, '\0');
-                    promptAgain(uuid, false, "كلمة المرور لازم تكون من 12 إلى 64 حرف.");
+                    tell(uuid, current.sessionToken, "كلمة المرور لازم تكون من 12 إلى 64 حرف.");
+                    reopen(uuid, current.sessionToken);
                     return true;
                 }
-                setPending(uuid, new PendingInput(InputStep.REGISTER_CONFIRM, first, current.username));
-                tell(uuid, "أكد كلمة المرور الجديدة بكتابتها مرة تانية في الشات.");
+                setPending(uuid, new PendingInput(InputStep.REGISTER_CONFIRM, first,
+                        current.username, current.sessionToken));
+                tell(uuid, current.sessionToken, "أكد كلمة المرور الجديدة بكتابتها مرة تانية في الشات.");
             }
             case REGISTER_CONFIRM -> {
                 char[] confirm = input.toCharArray();
                 boolean matches = MessageDigest.isEqual(
                         new String(current.firstPassword).getBytes(StandardCharsets.UTF_8),
                         new String(confirm).getBytes(StandardCharsets.UTF_8));
+                Arrays.fill(confirm, '\0');
                 if (!matches) {
                     current.clear();
-                    Arrays.fill(confirm, '\0');
-                    promptAgain(uuid, false, "كلمتا المرور مش متطابقتين. ابدأ التسجيل من جديد.");
+                    tell(uuid, current.sessionToken, "كلمتا المرور مش متطابقتين. ابدأ التسجيل من جديد.");
+                    reopen(uuid, current.sessionToken);
                     return true;
                 }
                 current.clear();
-                Arrays.fill(confirm, '\0');
-                completeRegistration(uuid, input, current.username);
+                completeRegistration(uuid, input, current.username, current.sessionToken);
             }
-            case LOGIN_PASSWORD -> completeLogin(uuid, input, current.username);
+            case LOGIN_PASSWORD -> completeLogin(uuid, input, current.username, current.sessionToken);
         }
         current.clear();
         return true;
     }
 
-    public void submitBedrockRegistration(UUID uuid, String username, String password, String confirmation) {
-        int maximum = plugin.getConfig().getInt("passwords.maximum-length", 64);
-        if (password.length() > maximum || confirmation.length() > maximum) {
-            tell(uuid, "الحد الأقصى لطول كلمة المرور 64 حرفًا.");
-            reopen(uuid);
+    public void submitBedrockRegistration(UUID uuid, UUID sessionToken, String username,
+                                          String password, String confirmation) {
+        if (!isCurrentSession(uuid, sessionToken)) {
             return;
         }
+        int maximum = plugin.getConfig().getInt("passwords.maximum-length", 64);
+        if (password.length() > maximum || confirmation.length() > maximum) {
+            tell(uuid, sessionToken, "الحد الأقصى لطول كلمة المرور 64 حرفًا.");
+            reopen(uuid, sessionToken);
+            return;
+        }
+
         char[] first = password.toCharArray();
         char[] second = confirmation.toCharArray();
         boolean matches = MessageDigest.isEqual(
@@ -179,29 +220,41 @@ public final class AuthManager {
         Arrays.fill(second, '\0');
         if (!validPassword(first) || !matches) {
             Arrays.fill(first, '\0');
-            tell(uuid, "تعذر التسجيل. راجع طول كلمة المرور والتأكيد وحاول مرة أخرى.");
-            reopen(uuid);
+            tell(uuid, sessionToken, "تعذر التسجيل. راجع طول كلمة المرور والتأكيد وحاول مرة أخرى.");
+            reopen(uuid, sessionToken);
             return;
         }
-        completeRegistration(uuid, first, username);
+        completeRegistration(uuid, first, username, sessionToken);
     }
 
-    public void submitBedrockLogin(UUID uuid, String username, String password) {
-        completeLogin(uuid, password, username);
+    public void submitBedrockLogin(UUID uuid, UUID sessionToken, String username, String password) {
+        if (!isCurrentSession(uuid, sessionToken)) {
+            return;
+        }
+        completeLogin(uuid, password, username, sessionToken);
     }
 
     private boolean validPassword(char[] password) {
-        int minimum = plugin.getConfig().getInt("passwords.minimum-length", 10);
+        int minimum = plugin.getConfig().getInt("passwords.minimum-length", 12);
         int maximum = plugin.getConfig().getInt("passwords.maximum-length", 64);
         return password.length >= minimum && password.length <= maximum;
     }
 
-    private void completeRegistration(UUID uuid, String rawPassword, String username) {
-        completeRegistration(uuid, rawPassword.toCharArray(), username);
+    private void completeRegistration(UUID uuid, String rawPassword, String username, UUID sessionToken) {
+        if (rawPassword.length() > plugin.getConfig().getInt("passwords.maximum-length", 64)) {
+            tell(uuid, sessionToken, "الحد الأقصى لطول كلمة المرور 64 حرفًا.");
+            reopen(uuid, sessionToken);
+            return;
+        }
+        completeRegistration(uuid, rawPassword.toCharArray(), username, sessionToken);
     }
 
-    private void completeRegistration(UUID uuid, char[] password, String username) {
-        if (!submitWork(uuid, () -> {
+    private void completeRegistration(UUID uuid, char[] password, String username, UUID sessionToken) {
+        if (!isCurrentSession(uuid, sessionToken)) {
+            Arrays.fill(password, '\0');
+            return;
+        }
+        if (!submitWork(uuid, sessionToken, () -> {
             boolean created = false;
             try {
                 if (database.find(uuid) == null) {
@@ -218,39 +271,39 @@ public final class AuthManager {
                 Arrays.fill(password, '\0');
             }
 
+            if (!isCurrentSession(uuid, sessionToken)) {
+                return;
+            }
             if (created) {
                 requestBackup();
-                tell(uuid, "تم إنشاء حسابك. سجّل الدخول بكلمة المرور لتكمل.");
-                reopen(uuid);
+                tell(uuid, sessionToken, "تم إنشاء حسابك. سجّل الدخول بكلمة المرور لتكمل.");
             } else {
-                tell(uuid, "الحساب موجود بالفعل أو تعذر إنشاءه. جرّب تسجيل الدخول أو تواصل مع الإدارة.");
-                reopen(uuid);
+                tell(uuid, sessionToken, "الحساب موجود بالفعل أو تعذر إنشاءه. جرّب تسجيل الدخول أو تواصل مع الإدارة.");
             }
+            reopen(uuid, sessionToken);
         })) {
             Arrays.fill(password, '\0');
         }
     }
 
-    private void completeLogin(UUID uuid, String rawPassword, String username) {
+    private void completeLogin(UUID uuid, String rawPassword, String username, UUID sessionToken) {
         if (rawPassword.length() > plugin.getConfig().getInt("passwords.maximum-length", 64)) {
-            tell(uuid, "كلمة المرور غير صحيحة.");
-            reopen(uuid);
+            tell(uuid, sessionToken, "كلمة المرور غير صحيحة.");
+            reopen(uuid, sessionToken);
             return;
         }
-        completeLogin(uuid, rawPassword.toCharArray(), username);
+        completeLogin(uuid, rawPassword.toCharArray(), username, sessionToken);
     }
 
-    private void completeLogin(UUID uuid, char[] password, String username) {
-        if (!submitWork(uuid, () -> {
+    private void completeLogin(UUID uuid, char[] password, String username, UUID sessionToken) {
+        if (!submitWork(uuid, sessionToken, () -> {
             boolean success = false;
-            boolean registered = false;
-            String resultMessage = null;
             boolean requireLaws = false;
+            String resultMessage = null;
             try {
                 AuthDatabase.Account account = database.find(uuid);
-                registered = account != null;
                 if (account == null) {
-                    resultMessage = "الحساب غير مسجل. افتح القائمة واختار إنشاء حساب.";
+                    resultMessage = "الحساب غير مسجل أو كلمة المرور غير صحيحة.";
                 } else if (password.length > plugin.getConfig().getInt("passwords.maximum-length", 64)) {
                     resultMessage = "كلمة المرور غير صحيحة.";
                 } else {
@@ -281,85 +334,90 @@ public final class AuthManager {
                 Arrays.fill(password, '\0');
             }
 
+            if (!isCurrentSession(uuid, sessionToken)) {
+                return;
+            }
             if (!success) {
-                String message = resultMessage;
-                tell(uuid, message == null ? "تعذر تسجيل الدخول." : message);
-                reopen(uuid);
+                tell(uuid, sessionToken,
+                        resultMessage == null ? "تعذر تسجيل الدخول." : resultMessage);
+                reopen(uuid, sessionToken);
                 return;
             }
 
             if (requireLaws) {
-                openLaws(uuid);
+                openLaws(uuid, sessionToken);
             } else {
-                markAuthenticated(uuid);
+                markAuthenticated(uuid, sessionToken);
             }
         })) {
             Arrays.fill(password, '\0');
         }
     }
 
-    public void acceptLaws(UUID uuid) {
-        if (!submitWork(uuid, () -> {
+    public void acceptLaws(UUID uuid, UUID sessionToken) {
+        if (!isCurrentSession(uuid, sessionToken)) {
+            return;
+        }
+        if (!submitWork(uuid, sessionToken, () -> {
+            if (!isCurrentSession(uuid, sessionToken)) {
+                return;
+            }
             try {
                 database.acceptLaws(uuid, plugin.getConfig().getInt("laws.version", 1));
                 requestBackup();
-                markAuthenticated(uuid);
+                markAuthenticated(uuid, sessionToken);
             } catch (SQLException exception) {
                 plugin.getLogger().severe("Could not save laws acceptance. Player remains locked.");
-                tell(uuid, "تعذر حفظ موافقتك. لم يتم فتح اللعب.");
+                tell(uuid, sessionToken, "تعذر حفظ موافقتك. لم يتم فتح اللعب.");
             }
         })) {
-            tell(uuid, "نظام الدخول مشغول. حاول مرة أخرى بعد لحظات.");
+            tell(uuid, sessionToken, "نظام الدخول مشغول. حاول مرة أخرى بعد لحظات.");
         }
     }
 
-    public void rejectLaws(UUID uuid) {
+    public void rejectLaws(UUID uuid, UUID sessionToken) {
         Bukkit.getScheduler().runTask(plugin, () -> {
             Player player = Bukkit.getPlayer(uuid);
-            if (player != null) {
+            if (player != null && isCurrentSession(uuid, sessionToken)) {
                 player.kickPlayer("لم توافق على قوانين VMP.");
             }
         });
     }
 
-    public void openLaws(UUID uuid) {
+    public void openLaws(UUID uuid, UUID sessionToken) {
         Bukkit.getScheduler().runTask(plugin, () -> {
             Player player = Bukkit.getPlayer(uuid);
-            if (player != null && player.isOnline()) {
+            if (player != null && player.isOnline() && isCurrentSession(uuid, sessionToken)) {
                 ui.openLaws(player);
             }
         });
     }
 
-    private void markAuthenticated(UUID uuid) {
+    private void markAuthenticated(UUID uuid, UUID sessionToken) {
         Bukkit.getScheduler().runTask(plugin, () -> {
             Player player = Bukkit.getPlayer(uuid);
-            if (player != null && player.isOnline()) {
+            if (player != null && player.isOnline() && isCurrentSession(uuid, sessionToken)) {
                 authenticated.add(uuid);
-                pending.remove(uuid);
+                clearPending(uuid);
                 player.sendMessage("§aتم تسجيل الدخول والموافقة على القوانين. أهلاً بك في VMP!");
             }
         });
     }
 
-    private void tell(UUID uuid, String message) {
+    private void tell(UUID uuid, UUID sessionToken, String message) {
         Bukkit.getScheduler().runTask(plugin, () -> {
             Player player = Bukkit.getPlayer(uuid);
-            if (player != null && player.isOnline()) {
+            if (player != null && player.isOnline() && isCurrentSession(uuid, sessionToken)) {
                 player.sendMessage("§c" + message);
             }
         });
     }
 
-    private void promptAgain(UUID uuid, boolean registered, String message) {
-        tell(uuid, message);
-        reopen(uuid);
-    }
-
-    private void reopen(UUID uuid) {
+    private void reopen(UUID uuid, UUID sessionToken) {
         Bukkit.getScheduler().runTask(plugin, () -> {
             Player player = Bukkit.getPlayer(uuid);
-            if (player == null || !player.isOnline() || canPlay(uuid)) {
+            if (player == null || !player.isOnline() || !isCurrentSession(uuid, sessionToken)
+                    || canPlay(uuid)) {
                 return;
             }
             try {
@@ -371,10 +429,10 @@ public final class AuthManager {
         });
     }
 
-    private void kickForStorageFailure(UUID uuid) {
+    private void kickForStorageFailure(UUID uuid, UUID sessionToken) {
         Bukkit.getScheduler().runTask(plugin, () -> {
             Player player = Bukkit.getPlayer(uuid);
-            if (player != null) {
+            if (player != null && isCurrentSession(uuid, sessionToken)) {
                 player.kickPlayer("تعذر التحقق من حسابك بسبب مشكلة تخزين. حاول لاحقًا.");
             }
         });
@@ -390,19 +448,23 @@ public final class AuthManager {
         });
     }
 
-
-    private boolean submitWork(UUID uuid, Runnable task) {
+    private boolean submitWork(UUID uuid, UUID sessionToken, Runnable task) {
+        if (!isCurrentSession(uuid, sessionToken)) {
+            return false;
+        }
         try {
             workers.execute(() -> {
                 Object accountLock = accountLocks[Math.floorMod(uuid.hashCode(), accountLocks.length)];
                 synchronized (accountLock) {
-                    task.run();
+                    if (isCurrentSession(uuid, sessionToken)) {
+                        task.run();
+                    }
                 }
             });
             return true;
         } catch (RejectedExecutionException exception) {
             plugin.getLogger().warning("VMPAuth worker queue is full; request safely rejected.");
-            tell(uuid, "نظام الدخول مشغول حاليًا. حاول مرة أخرى بعد لحظات.");
+            tell(uuid, sessionToken, "نظام الدخول مشغول حاليًا. حاول مرة أخرى بعد لحظات.");
             return false;
         }
     }
@@ -422,6 +484,7 @@ public final class AuthManager {
     }
 
     public void onQuit(UUID uuid) {
+        sessions.remove(uuid);
         authenticated.remove(uuid);
         clearPending(uuid);
     }
@@ -429,6 +492,7 @@ public final class AuthManager {
     public void shutdown() {
         pending.values().forEach(PendingInput::clear);
         pending.clear();
+        sessions.clear();
         authenticated.clear();
         workers.shutdown();
         try {
