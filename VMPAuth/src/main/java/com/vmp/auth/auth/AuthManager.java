@@ -123,6 +123,12 @@ public final class AuthManager {
         if (current == null) {
             return false;
         }
+        if (input.length() > plugin.getConfig().getInt("passwords.maximum-length", 64)) {
+            current.clear();
+            tell(uuid, "الحد الأقصى لطول كلمة المرور 64 حرفًا.");
+            reopen(uuid);
+            return true;
+        }
 
         switch (current.step) {
             case REGISTER_PASSWORD -> {
@@ -157,6 +163,12 @@ public final class AuthManager {
     }
 
     public void submitBedrockRegistration(UUID uuid, String password, String confirmation) {
+        int maximum = plugin.getConfig().getInt("passwords.maximum-length", 64);
+        if (password.length() > maximum || confirmation.length() > maximum) {
+            tell(uuid, "الحد الأقصى لطول كلمة المرور 64 حرفًا.");
+            reopen(uuid);
+            return;
+        }
         char[] first = password.toCharArray();
         char[] second = confirmation.toCharArray();
         boolean matches = MessageDigest.isEqual(
@@ -224,6 +236,11 @@ public final class AuthManager {
     }
 
     private void completeLogin(UUID uuid, String rawPassword) {
+        if (rawPassword.length() > plugin.getConfig().getInt("passwords.maximum-length", 64)) {
+            tell(uuid, "كلمة المرور غير صحيحة.");
+            reopen(uuid);
+            return;
+        }
         completeLogin(uuid, rawPassword.toCharArray());
     }
 
