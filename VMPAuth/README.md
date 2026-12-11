@@ -14,13 +14,25 @@ A standalone local-first authentication and laws-acceptance plugin for the VMP P
 ## Features in this development branch
 
 - Separate Java inventory GUI and native Bedrock Floodgate forms.
-- Registration, password confirmation, and login required on every connection.
+- Registration requires an administrator-issued, username-bound, expiring, one-time invitation.
+- Invitation codes are stored only as SHA-256 hashes and consumed atomically with account creation.
+- Password confirmation and login are required; every new connection must authenticate again.
 - A per-connection token prevents an old async login/form response from authenticating a later reconnect.
 - Unauthenticated players cannot move, chat, run ordinary commands, interact, build, drop/pick up items, switch hand items, or damage entities.
 - Laws agreement is stored by UUID and version. A new laws version requires a new agreement.
 - Bounded background worker queue and serialized per-player authentication operations.
 - Five failed password attempts trigger a temporary lockout.
 - No session is remembered after disconnect.
+
+## Registration invitations
+
+New accounts cannot be created by an arbitrary first visitor. An administrator or console issues a one-time invitation with:
+
+`/vmpauth invite <player> [hours]`
+
+The default lifetime is 24 hours; the allowed range is 1–168 hours. The generated code is shown only to the command sender, is bound to the exact Minecraft username (case-insensitive), and is consumed in the same SQLite transaction that creates the account. Only its SHA-256 hash is stored. Send the code to the intended player through a trusted private channel; never post it publicly. Issuing another code for the same username replaces the previous unused invitation.
+
+**Offline-mode limitation:** an invitation reduces drive-by account claiming, but it does not cryptographically prove a player's identity. If an attacker can convince an administrator to issue a code for the wrong person, or obtains the intended player's private code, they may claim that username. A supported online-mode/proxy authentication design is still the stronger identity solution.
 
 ## Password protection
 
@@ -61,4 +73,4 @@ The workflow `.github/workflows/vmpauth-build.yml` builds this module with Java 
 
 ## Deployment warning
 
-This branch is under development and has not been verified on a live server. Do not install it on the production VMP server yet, and do not run it alongside AuthMe. Test it on a separate Paper server first. There is no AuthMe account migration in this version; keep the AuthMe SQLite database unchanged until a migration is implemented and tested.
+This branch is under development and has not been verified on a live server. Do not install it on the production VMP server yet, and do not run it alongside AuthMe. Test it on a separate Paper server first. The invitation flow and account creation transaction must pass the build and an isolated end-to-end test before deployment. There is no AuthMe account migration in this version; keep the AuthMe SQLite database unchanged until a migration is implemented and tested.
