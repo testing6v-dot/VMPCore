@@ -52,7 +52,7 @@ public final class LocalBackupManager {
         this.logger = logger;
     }
 
-    public void prepare() throws IOException {
+    public void prepare(Path liveDatabase) throws IOException {
         Files.createDirectories(dataFolder);
         Files.createDirectories(backupFolder);
 
@@ -66,7 +66,13 @@ public final class LocalBackupManager {
         }
 
         if (hasBackupFiles()) {
-            throw new IOException("Encrypted backups exist but backup.key is missing. Refusing to generate a new key.");
+            if (Files.isRegularFile(liveDatabase) && AuthDatabase.integrityCheck(liveDatabase)) {
+                logger.warning("VMPAuth backup.key is missing, but the live database is healthy. "
+                        + "Old encrypted backups cannot be opened; keeping them untouched and generating a new key.");
+            } else {
+                throw new IOException("Encrypted backups exist, backup.key is missing, and no healthy live database "
+                        + "is available. Refusing to create a new key or start with empty accounts.");
+            }
         }
 
         key = new byte[KEY_BYTES];
