@@ -30,21 +30,24 @@ public final class AuthManager {
         LOGIN_PASSWORD,
         CHANGE_OLD_PASSWORD,
         CHANGE_NEW_PASSWORD,
-        CHANGE_CONFIRM
+        CHANGE_CONFIRM,
+        RESET_CODE,
+        RESET_NEW_PASSWORD,
+        RESET_CONFIRM
     }
 
     private static final class PendingInput {
         private final InputStep step;
         private final char[] firstPassword;
         private final String username;
-        private final String inviteCodeHash;
+        private final String oneTimeCodeHash;
         private final UUID sessionToken;
 
-        private PendingInput(InputStep step, char[] firstPassword, String username, String inviteCodeHash, UUID sessionToken) {
+        private PendingInput(InputStep step, char[] firstPassword, String username, String oneTimeCodeHash, UUID sessionToken) {
             this.step = step;
             this.firstPassword = firstPassword;
             this.username = username;
-            this.inviteCodeHash = inviteCodeHash;
+            this.oneTimeCodeHash = oneTimeCodeHash;
             this.sessionToken = sessionToken;
         }
 
@@ -233,6 +236,22 @@ public final class AuthManager {
         ui.promptChat(player, "اكتب كلمة المرور الحالية لتأكيد هويتك.");
     }
 
+    public void beginPasswordRecovery(Player player) {
+        UUID uuid = player.getUniqueId();
+        UUID sessionToken = sessions.get(uuid);
+        if (sessionToken == null) {
+            return;
+        }
+        if (canPlay(uuid)) {
+            player.sendMessage("§eأنت مسجل الدخول بالفعل. استخدم §b/vmpauth password §eلتغيير كلمة المرور.");
+            return;
+        }
+        clearPending(uuid);
+        setPending(uuid, new PendingInput(InputStep.RESET_CODE, null,
+                player.getName(), null, sessionToken));
+        ui.promptChat(player, "اكتب كود استعادة الحساب الذي أرسلته لك الإدارة.");
+    }
+
     public void logout(Player player) {
         UUID uuid = player.getUniqueId();
         UUID sessionToken = sessions.get(uuid);
@@ -273,9 +292,9 @@ public final class AuthManager {
                     reopen(uuid, current.sessionToken);
                     return true;
                 }
-                String inviteCodeHash = AuthDatabase.hashInviteCode(input);
+                String oneTimeCodeHash = AuthDatabase.hashInviteCode(input);
                 setPending(uuid, new PendingInput(InputStep.REGISTER_PASSWORD, null,
-                        current.username, inviteCodeHash, current.sessionToken));
+                        current.username, oneTimeCodeHash, current.sessionToken));
                 tell(uuid, current.sessionToken, "اكتب كلمة مرور جديدة من 12 إلى 64 حرفًا.");
             }
             case REGISTER_PASSWORD -> {
@@ -287,7 +306,7 @@ public final class AuthManager {
                     return true;
                 }
                 setPending(uuid, new PendingInput(InputStep.REGISTER_CONFIRM, first,
-                        current.username, current.inviteCodeHash, current.sessionToken));
+                        current.username, current.oneTimeCodeHash, current.sessionToken));
                 tell(uuid, current.sessionToken, "أكد كلمة المرور الجديدة بكتابتها مرة تانية في الشات.");
             }
             case REGISTER_CONFIRM -> {
@@ -301,7 +320,7 @@ public final class AuthManager {
                     return true;
                 }
                 current.clear();
-                completeRegistration(uuid, input, current.username, current.inviteCodeHash, current.sessionToken);
+                completeRegistration(uuid, input, current.username, current.oneTimeCodeHash, current.sessionToken);
             }
             case LOGIN_PASSWORD -> completeLogin(uuid, input, current.username, current.sessionToken);
             case CHANGE_OLD_PASSWORD -> verifyCurrentPasswordForChange(
@@ -329,6 +348,44 @@ public final class AuthManager {
                     return true;
                 }
                 completePasswordChange(uuid, input.toCharArray(), current.username, current.sessionToken);
+            }
+            case RESET_CODE -> {
+                if (input.length() < 20 || input.length() > 64 || !input.matches("[A-Za-z0-9_-]+")) {
+                    tell(uuid, current.sessionToken, "كود الاستعادة غير صالح.");
+                    reopen(uuid, current.sessionToken);
+                    return true;
+                }
+                String resetCodeHash = AuthDatabase.hashInviteCode(input);
+                setPending(uuid, new PendingInput(InputStep.RESET_NEW_PASSWORD,
+                        null, current.username, resetCodeHash, current.sessionToken));
+                tell(uuid, current.sessionToken, "اكتب كلمة مرور جديدة من 12 إلى 64 حرفًا.");
+            }
+            case RESET_NEW_PASSWORD -> {
+                char[] newPassword = input.toCharArray();
+                if (!validPassword(newPassword)) {
+                    Arrays.fill(newPassword, '\0');
+                    tell(uuid, current.sessionToken, "كلمة المرور الجديدة ضعيفة أو لا تطابق شروط VMP.");
+                    setPending(uuid, new PendingInput(InputStep.RESET_NEW_PASSWORD,
+                            null, current.username, current.oneTimeCodeHash, current.sessionToken));
+                    return true;
+                }
+                setPending(uuid, new PendingInput(InputStep.RESET_CONFIRM,
+                        newPassword, current.username, current.oneTimeCodeHash, current.sessionToken));
+                tell(uuid, current.sessionToken, "أكد كلمة المرور الجديدة بكتابتها مرة ثانية.");
+            }
+            case RESET_CONFIRM -> {
+                char[] confirmation = input.toCharArray();
+                boolean matches = constantTimeEquals(current.firstPassword, confirmation);
+                Arrays.fill(confirmation, '\0');
+                current.clear();
+                if (!matches) {
+                    tell(uuid, current.sessionToken, "كلمتا المرور غير متطابقتين. اكتب كلمة المرور الجديدة مرة أخرى.");
+                    setPending(uuid, new PendingInput(InputStep.RESET_NEW_PASSWORD,
+                            null, current.username, current.oneTimeCodeHash, current.sessionToken));
+                    return true;
+                }
+                completePasswordReset(uuid, input.toCharArray(), current.username,
+                        current.oneTimeCodeHash, current.sessionToken);
             }
         }
         current.clear();
@@ -478,6 +535,56 @@ public final class AuthManager {
         }
     }
 
+    private void completePasswordReset(UUID uuid, char[] newPassword, String username,
+                                       String resetCodeHash, UUID sessionToken) {
+        if (!isCurrentSession(uuid, sessionToken)) {
+            Arrays.fill(newPassword, '\0');
+            return;
+        }
+        if (!submitWork(uuid, sessionToken, () -> {
+            boolean updated = false;
+            try {
+                int memory = plugin.getConfig().getInt("passwords.argon2id.memory-kib", 19456);
+                int iterations = plugin.getConfig().getInt("passwords.argon2id.iterations", 2);
+                int parallelism = plugin.getConfig().getInt("passwords.argon2id.parallelism", 1);
+                String hash = PasswordHasher.hash(newPassword, memory, iterations, parallelism);
+                updated = database.updatePasswordWithResetToken(
+                        uuid, username, hash, resetCodeHash);
+            } catch (Exception exception) {
+                plugin.getLogger().severe("Account password recovery failed because of a storage error.");
+                plugin.getLogger().severe(exception.getMessage());
+            } finally {
+                Arrays.fill(newPassword, '\0');
+            }
+
+            if (!isCurrentSession(uuid, sessionToken)) {
+                return;
+            }
+            final boolean success = updated;
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                Player player = Bukkit.getPlayer(uuid);
+                if (player == null || !player.isOnline()
+                        || !isCurrentSession(uuid, sessionToken)) {
+                    return;
+                }
+                if (success) {
+                    requestBackup();
+                    authenticated.remove(uuid);
+                    clearPending(uuid);
+                    ui.clearLawsSession(uuid);
+                    scheduleAuthenticationGuards(uuid, sessionToken);
+                    player.sendMessage("§aتم تغيير كلمة المرور بكود الاستعادة. سجّل الدخول بكلمة المرور الجديدة.");
+                    openMainMenu(player);
+                } else {
+                    player.sendMessage("§cكود الاستعادة غير صحيح أو منتهي أو مستخدم، أو الحساب لا يطابقه.");
+                    openMainMenu(player);
+                }
+            });
+        })) {
+            Arrays.fill(newPassword, '\0');
+        }
+    }
+
     private static boolean constantTimeEquals(char[] left, char[] right) {
         int difference = left.length ^ right.length;
         int length = Math.max(left.length, right.length);
@@ -528,16 +635,16 @@ public final class AuthManager {
         return true;
     }
 
-    private void completeRegistration(UUID uuid, String rawPassword, String username, String inviteCodeHash, UUID sessionToken) {
+    private void completeRegistration(UUID uuid, String rawPassword, String username, String oneTimeCodeHash, UUID sessionToken) {
         if (rawPassword.length() > plugin.getConfig().getInt("passwords.maximum-length", 64)) {
             tell(uuid, sessionToken, "الحد الأقصى لطول كلمة المرور 64 حرفًا.");
             reopen(uuid, sessionToken);
             return;
         }
-        completeRegistration(uuid, rawPassword.toCharArray(), username, inviteCodeHash, sessionToken);
+        completeRegistration(uuid, rawPassword.toCharArray(), username, oneTimeCodeHash, sessionToken);
     }
 
-    private void completeRegistration(UUID uuid, char[] password, String username, String inviteCodeHash, UUID sessionToken) {
+    private void completeRegistration(UUID uuid, char[] password, String username, String oneTimeCodeHash, UUID sessionToken) {
         if (!isCurrentSession(uuid, sessionToken)) {
             Arrays.fill(password, '\0');
             return;
@@ -550,7 +657,7 @@ public final class AuthManager {
                     int iterations = plugin.getConfig().getInt("passwords.argon2id.iterations", 2);
                     int parallelism = plugin.getConfig().getInt("passwords.argon2id.parallelism", 1);
                     String hash = PasswordHasher.hash(password, memory, iterations, parallelism);
-                    created = database.createAccountWithInvite(uuid, username, hash, inviteCodeHash);
+                    created = database.createAccountWithInvite(uuid, username, hash, oneTimeCodeHash);
                 }
             } catch (Exception exception) {
                 plugin.getLogger().severe("Account registration failed because local storage is unavailable.");
