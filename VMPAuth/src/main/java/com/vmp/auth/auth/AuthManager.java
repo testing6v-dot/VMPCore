@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class AuthManager {
     private enum InputStep {
+        REGISTER_INVITE,
         REGISTER_PASSWORD,
         REGISTER_CONFIRM,
         LOGIN_PASSWORD
@@ -33,12 +34,14 @@ public final class AuthManager {
         private final InputStep step;
         private final char[] firstPassword;
         private final String username;
+        private final String inviteCode;
         private final UUID sessionToken;
 
-        private PendingInput(InputStep step, char[] firstPassword, String username, UUID sessionToken) {
+        private PendingInput(InputStep step, char[] firstPassword, String username, String inviteCode, UUID sessionToken) {
             this.step = step;
             this.firstPassword = firstPassword;
             this.username = username;
+            this.inviteCode = inviteCode;
             this.sessionToken = sessionToken;
         }
 
@@ -132,8 +135,8 @@ public final class AuthManager {
         if (sessionToken == null) {
             return;
         }
-        setPending(uuid, new PendingInput(InputStep.REGISTER_PASSWORD, null, player.getName(), sessionToken));
-        ui.promptChat(player, "اكتب كلمة مرور جديدة في الشات. رسالتك هتتمنع من الظهور للآخرين.");
+        setPending(uuid, new PendingInput(InputStep.REGISTER_INVITE, null, player.getName(), null, sessionToken));
+        ui.promptChat(player, "اكتب كود دعوة التسجيل المخصص لاسمك. الكود يُستخدم مرة واحدة.");
     }
 
     public void beginLogin(Player player) {
@@ -142,7 +145,7 @@ public final class AuthManager {
         if (sessionToken == null) {
             return;
         }
-        setPending(uuid, new PendingInput(InputStep.LOGIN_PASSWORD, null, player.getName(), sessionToken));
+        setPending(uuid, new PendingInput(InputStep.LOGIN_PASSWORD, null, player.getName(), null, sessionToken));
         ui.promptChat(player, "اكتب كلمة مرور حسابك في الشات. رسالتك هتتمنع من الظهور للآخرين.");
     }
 
@@ -166,6 +169,16 @@ public final class AuthManager {
         }
 
         switch (current.step) {
+            case REGISTER_INVITE -> {
+                if (input.length() < 20 || input.length() > 64 || !input.matches("[A-Za-z0-9_-]+")) {
+                    tell(uuid, current.sessionToken, "كود الدعوة غير صالح.");
+                    reopen(uuid, current.sessionToken);
+                    return true;
+                }
+                setPending(uuid, new PendingInput(InputStep.REGISTER_PASSWORD, null,
+                        current.username, input, current.sessionToken));
+                tell(uuid, current.sessionToken, "اكتب كلمة مرور جديدة من 12 إلى 64 حرفًا.");
+            }
             case REGISTER_PASSWORD -> {
                 char[] first = input.toCharArray();
                 if (!validPassword(first)) {
@@ -175,7 +188,7 @@ public final class AuthManager {
                     return true;
                 }
                 setPending(uuid, new PendingInput(InputStep.REGISTER_CONFIRM, first,
-                        current.username, current.sessionToken));
+                        current.username, current.inviteCode, current.sessionToken));
                 tell(uuid, current.sessionToken, "أكد كلمة المرور الجديدة بكتابتها مرة تانية في الشات.");
             }
             case REGISTER_CONFIRM -> {
@@ -189,7 +202,7 @@ public final class AuthManager {
                     return true;
                 }
                 current.clear();
-                completeRegistration(uuid, input, current.username, current.sessionToken);
+                completeRegistration(uuid, input, current.username, current.inviteCode, current.sessionToken);
             }
             case LOGIN_PASSWORD -> completeLogin(uuid, input, current.username, current.sessionToken);
         }
@@ -198,7 +211,7 @@ public final class AuthManager {
     }
 
     public void submitBedrockRegistration(UUID uuid, UUID sessionToken, String username,
-                                          String password, String confirmation) {
+                                          String inviteCode, String password, String confirmation) {
         if (!isCurrentSession(uuid, sessionToken)) {
             return;
         }
@@ -209,6 +222,12 @@ public final class AuthManager {
             return;
         }
 
+        if (inviteCode == null || inviteCode.length() < 20 || inviteCode.length() > 64
+                || !inviteCode.matches("[A-Za-z0-9_-]+")) {
+            tell(uuid, sessionToken, "كود الدعوة غير صالح.");
+            reopen(uuid, sessionToken);
+            return;
+        }
         char[] first = password.toCharArray();
         char[] second = confirmation.toCharArray();
         boolean matches = constantTimeEquals(first, second);
@@ -219,7 +238,7 @@ public final class AuthManager {
             reopen(uuid, sessionToken);
             return;
         }
-        completeRegistration(uuid, first, username, sessionToken);
+        completeRegistration(uuid, first, username, inviteCode, sessionToken);
     }
 
     public void submitBedrockLogin(UUID uuid, UUID sessionToken, String username, String password) {
@@ -246,16 +265,16 @@ public final class AuthManager {
         return password.length >= minimum && password.length <= maximum;
     }
 
-    private void completeRegistration(UUID uuid, String rawPassword, String username, UUID sessionToken) {
+    private void completeRegistration(UUID uuid, String rawPassword, String username, String inviteCode, UUID sessionToken) {
         if (rawPassword.length() > plugin.getConfig().getInt("passwords.maximum-length", 64)) {
             tell(uuid, sessionToken, "الحد الأقصى لطول كلمة المرور 64 حرفًا.");
             reopen(uuid, sessionToken);
             return;
         }
-        completeRegistration(uuid, rawPassword.toCharArray(), username, sessionToken);
+        completeRegistration(uuid, rawPassword.toCharArray(), username, inviteCode, sessionToken);
     }
 
-    private void completeRegistration(UUID uuid, char[] password, String username, UUID sessionToken) {
+    private void completeRegistration(UUID uuid, char[] password, String username, String inviteCode, UUID sessionToken) {
         if (!isCurrentSession(uuid, sessionToken)) {
             Arrays.fill(password, '\0');
             return;
@@ -268,7 +287,8 @@ public final class AuthManager {
                     int iterations = plugin.getConfig().getInt("passwords.argon2id.iterations", 2);
                     int parallelism = plugin.getConfig().getInt("passwords.argon2id.parallelism", 1);
                     String hash = PasswordHasher.hash(password, memory, iterations, parallelism);
-                    created = database.createAccount(uuid, username, hash);
+                    created = database.createAccountWithInvite(uuid, username, hash,
+                            AuthDatabase.hashInviteCode(inviteCode));
                 }
             } catch (Exception exception) {
                 plugin.getLogger().severe("Account registration failed because local storage is unavailable.");
@@ -284,7 +304,7 @@ public final class AuthManager {
                 requestBackup();
                 tell(uuid, sessionToken, "تم إنشاء حسابك. سجّل الدخول بكلمة المرور لتكمل.");
             } else {
-                tell(uuid, sessionToken, "الحساب موجود بالفعل أو تعذر إنشاءه. جرّب تسجيل الدخول أو تواصل مع الإدارة.");
+                tell(uuid, sessionToken, "كود الدعوة غير صحيح أو منتهي أو مستخدم، أو الحساب موجود بالفعل.");
             }
             reopen(uuid, sessionToken);
         })) {
