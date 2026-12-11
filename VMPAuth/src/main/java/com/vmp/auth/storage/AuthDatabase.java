@@ -3,8 +3,11 @@ package com.vmp.auth.storage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.Set;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -212,6 +215,117 @@ public final class AuthDatabase implements AutoCloseable {
      * The invite is checked, the account is inserted and the invite is consumed
      * in one SQLite transaction. A code cannot be reused by concurrent attempts.
      */
+    public record AuthMeImportResult(int imported, int skipped, int unsupported) {
+    }
+
+    /**
+     * Imports only standard AuthMe SHA256 accounts from a read-only SQLite source.
+     * Imported hashes are upgraded to Argon2id after each player's first successful login.
+     * The source database is never modified.
+     */
+    public synchronized AuthMeImportResult importAuthMeSqlite(Path sourceFile) throws SQLException, IOException {
+        requireOpen();
+        if (sourceFile == null || !Files.isRegularFile(sourceFile)) {
+            throw new IOException("AuthMe SQLite database file was not found.");
+        }
+
+        int imported = 0;
+        int skipped = 0;
+        int unsupported = 0;
+        try (Connection source = DriverManager.getConnection("jdbc:sqlite:" + sourceFile.toAbsolutePath());
+             Statement sourceStatement = source.createStatement()) {
+            sourceStatement.execute("PRAGMA query_only=ON");
+            sourceStatement.execute("PRAGMA busy_timeout=5000");
+
+            Set<String> columns = new HashSet<>();
+            try (ResultSet tableInfo = sourceStatement.executeQuery("PRAGMA table_info(authme)")) {
+                while (tableInfo.next()) {
+                    columns.add(tableInfo.getString("name").toLowerCase(java.util.Locale.ROOT));
+                }
+            }
+            if (!columns.contains("username") || !columns.contains("password")) {
+                throw new SQLException("AuthMe table must contain username and password columns.");
+            }
+
+            String realNameColumn = columns.contains("realname") ? "realname" : "username";
+            String registeredColumn = columns.contains("regdate") ? "regdate" : "0";
+            String lastLoginColumn = columns.contains("lastlogin") ? "lastlogin" : "0";
+            String query = "SELECT username, " + realNameColumn + " AS account_name, password, "
+                    + registeredColumn + " AS registered_at, " + lastLoginColumn
+                    + " AS last_login_at FROM authme";
+
+            boolean previousAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try (Statement insertCheck = connection.createStatement();
+                 ResultSet rows = sourceStatement.executeQuery(query);
+                 PreparedStatement exists = connection.prepareStatement(
+                         "SELECT 1 FROM accounts WHERE player_uuid = ? OR username = ? COLLATE NOCASE LIMIT 1");
+                 PreparedStatement insert = connection.prepareStatement(
+                         "INSERT INTO accounts(player_uuid, username, password_hash, registered_at, last_login_at) " +
+                                 "VALUES(?,?,?,?,?)")) {
+                while (rows.next()) {
+                    String storedName = rows.getString("account_name");
+                    if (storedName == null || storedName.isBlank()) {
+                        storedName = rows.getString("username");
+                    }
+                    if (storedName == null) {
+                        skipped++;
+                        continue;
+                    }
+                    String username = storedName.trim();
+                    if (!username.matches("[A-Za-z0-9_]{3,16}")) {
+                        skipped++;
+                        continue;
+                    }
+
+                    String legacyHash = rows.getString("password");
+                    if (legacyHash == null || !legacyHash.matches("\\$SHA\\$[0-9a-fA-F]{16}\\$[0-9a-fA-F]{64}")) {
+                        unsupported++;
+                        continue;
+                    }
+
+                    UUID offlineUuid = UUID.nameUUIDFromBytes(
+                            ("OfflinePlayer:" + username).getBytes(StandardCharsets.UTF_8));
+                    exists.setString(1, offlineUuid.toString());
+                    exists.setString(2, username);
+                    try (ResultSet duplicate = exists.executeQuery()) {
+                        if (duplicate.next()) {
+                            skipped++;
+                            continue;
+                        }
+                    }
+
+                    long registeredAt = rows.getLong("registered_at");
+                    if (rows.wasNull() || registeredAt <= 0L) {
+                        registeredAt = System.currentTimeMillis();
+                    }
+                    long lastLoginAt = rows.getLong("last_login_at");
+                    if (rows.wasNull() || lastLoginAt < 0L) {
+                        lastLoginAt = 0L;
+                    }
+
+                    insert.setString(1, offlineUuid.toString());
+                    insert.setString(2, username);
+                    insert.setString(3, "authme-sha256$" + legacyHash);
+                    insert.setLong(4, registeredAt);
+                    insert.setLong(5, lastLoginAt);
+                    if (insert.executeUpdate() == 1) {
+                        imported++;
+                    } else {
+                        skipped++;
+                    }
+                }
+                connection.commit();
+            } catch (SQLException | RuntimeException exception) {
+                connection.rollback();
+                throw exception;
+            } finally {
+                connection.setAutoCommit(previousAutoCommit);
+            }
+        }
+        return new AuthMeImportResult(imported, skipped, unsupported);
+    }
+
     public synchronized boolean createAccountWithInvite(
             UUID uuid, String username, String passwordHash, String inviteCodeHash) throws SQLException {
         requireOpen();
