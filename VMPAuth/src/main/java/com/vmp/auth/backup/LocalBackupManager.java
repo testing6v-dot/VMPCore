@@ -55,6 +55,8 @@ public final class LocalBackupManager {
     public void prepare(Path liveDatabase) throws IOException {
         Files.createDirectories(dataFolder);
         Files.createDirectories(backupFolder);
+        restrictPermissions(dataFolder);
+        restrictPermissions(backupFolder);
         cleanupCrashArtifacts();
 
         if (Files.exists(keyFile)) {
@@ -99,8 +101,10 @@ public final class LocalBackupManager {
         logger.severe("VMPAuth database is missing or failed integrity_check. Searching local encrypted backups.");
         for (Path backup : listBackupsNewestFirst()) {
             Path candidate = Files.createTempFile(dataFolder, "vmpauth-restore-", ".sqlite");
+            byte[] plain = null;
             try {
-                byte[] plain = decrypt(Files.readAllBytes(backup));
+                restrictPermissions(candidate);
+                plain = decrypt(Files.readAllBytes(backup));
                 Files.write(candidate, plain);
                 if (!AuthDatabase.integrityCheck(candidate)) {
                     continue;
@@ -119,6 +123,9 @@ public final class LocalBackupManager {
             } catch (GeneralSecurityException | RuntimeException | IOException exception) {
                 logger.warning("Skipping unreadable VMPAuth backup " + backup.getFileName());
             } finally {
+                if (plain != null) {
+                    java.util.Arrays.fill(plain, (byte) 0);
+                }
                 deleteIfExists(candidate);
             }
         }
@@ -287,16 +294,15 @@ public final class LocalBackupManager {
         }
     }
 
-    private void restrictPermissions(Path path) {
+    private void restrictPermissions(Path path) throws IOException {
         try {
-            Files.setPosixFilePermissions(path, EnumSet.of(
-                    PosixFilePermission.OWNER_READ,
-                    PosixFilePermission.OWNER_WRITE
-            ));
+            EnumSet<PosixFilePermission> permissions = Files.isDirectory(path)
+                    ? EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
+                            PosixFilePermission.OWNER_EXECUTE)
+                    : EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
+            Files.setPosixFilePermissions(path, permissions);
         } catch (UnsupportedOperationException exception) {
-            logger.warning("This filesystem does not support POSIX key-file permissions; check the hosting file ACLs.");
-        } catch (IOException exception) {
-            logger.warning("Could not restrict local backup file permissions: " + exception.getMessage());
+            logger.warning("This filesystem does not support POSIX permissions; verify the hosting file ACLs.");
         }
     }
 
