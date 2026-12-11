@@ -30,7 +30,7 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
             Path databaseFile = dataFolder.resolve("accounts.sqlite");
 
             backups = new LocalBackupManager(dataFolder, getLogger());
-            backups.prepare();
+            backups.prepare(databaseFile);
             backups.recoverIfCorrupt(databaseFile);
 
             database = new AuthDatabase(databaseFile);
