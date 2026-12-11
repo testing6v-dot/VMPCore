@@ -58,7 +58,7 @@ public final class AuthUi {
         } else {
             inventory.setItem(22, item(Material.WRITABLE_BOOK, "§bإنشاء حساب جديد",
                     "§7اضغط لتسجيل حساب VMP",
-                    "§8كلمة مرور من 10 إلى 64 حرفًا"));
+                    "§8كلمة مرور من 12 إلى 64 حرفًا"));
         }
         inventory.setItem(31, item(Material.BOOK, "§eالخصوصية",
                 "§7بيانات المصادقة محفوظة محليًا",
