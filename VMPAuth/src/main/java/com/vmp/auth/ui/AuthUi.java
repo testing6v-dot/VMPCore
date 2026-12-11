@@ -2,6 +2,16 @@ package com.vmp.auth.ui;
 
 import com.vmp.auth.VMPAuthPlugin;
 import com.vmp.auth.auth.AuthManager;
+import com.viaversion.viaversion.api.Via;
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
+import io.papermc.paper.dialog.Dialog;
+import io.papermc.paper.registry.data.dialog.ActionButton;
+import io.papermc.paper.registry.data.dialog.DialogBase;
+import io.papermc.paper.registry.data.dialog.DialogBody;
+import io.papermc.paper.registry.data.dialog.DialogType;
+import io.papermc.paper.registry.data.dialog.action.ClickCallback;
+import io.papermc.paper.registry.data.dialog.action.DialogAction;
+import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
@@ -113,7 +123,70 @@ public final class AuthUi {
 
     public void promptChat(Player player, String message) {
         player.closeInventory();
+
+        if (authManager != null && supportsDialogInput(player)) {
+            UUID uuid = player.getUniqueId();
+            UUID sessionToken = authManager.sessionToken(uuid);
+            if (sessionToken != null) {
+                try {
+                    Dialog dialog = Dialog.create(builder -> builder.empty()
+                            .base(DialogBase.builder(Component.text("VMPAuth | Secure Input"))
+                                    .canCloseWithEscape(false)
+                                    .body(List.of(DialogBody.plainMessage(Component.text(message))))
+                                    .inputs(List.of(DialogInput.text("vmpauth_entry", Component.text("الإدخال"))
+                                            .initial("")
+                                            .maxLength(64)
+                                            .width(300)
+                                            .build()))
+                                    .build())
+                            .type(DialogType.confirmation(
+                                    ActionButton.create(
+                                            Component.text("إرسال"),
+                                            Component.text("إرسال الإدخال"),
+                                            120,
+                                            DialogAction.customClick((view, audience) -> {
+                                                String submitted = view.getText("vmpauth_entry");
+                                                if (submitted == null) {
+                                                    return;
+                                                }
+                                                Bukkit.getScheduler().runTask(plugin, () ->
+                                                        authManager.consumeDialogInput(uuid, sessionToken, submitted));
+                                            }, ClickCallback.Options.builder().uses(1).build())
+                                    ),
+                                    ActionButton.create(
+                                            Component.text("إلغاء"),
+                                            Component.text("إلغاء إدخال البيانات"),
+                                            120,
+                                            null
+                                    )
+                            )));
+                    player.showDialog(dialog);
+                    return;
+                } catch (LinkageError | RuntimeException exception) {
+                    plugin.getLogger().warning("Secure dialog input is unavailable for "
+                            + player.getName() + "; falling back to the cancelled chat input.");
+                }
+            }
+        }
+
         player.sendMessage("§eVMPAuth §8» §f" + message);
+    }
+
+    private boolean supportsDialogInput(Player player) {
+        if (isBedrock(player)) {
+            return false;
+        }
+        if (!Bukkit.getPluginManager().isPluginEnabled("ViaVersion")) {
+            // This plugin targets Paper 26.2, whose direct Java clients support dialogs.
+            return true;
+        }
+        try {
+            ProtocolVersion clientVersion = Via.getAPI().getPlayerProtocolVersion(player);
+            return clientVersion != null && clientVersion.isKnown()
+                    && clientVersion.newerThanOrEqualTo(ProtocolVersion.v1_21_6);
+        } catch (LinkageError | RuntimeException exception) {
+            return false;
+        }
     }
 
     public void openLaws(Player player) {
