@@ -215,6 +215,25 @@ public final class LocalBackupManager {
         }
     }
 
+    public boolean awaitIdle(long timeoutMillis) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMillis);
+        while (backupRunning.get() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(25L);
+        }
+        return !backupRunning.get();
+    }
+
+    public void close() {
+        if (backupRunning.get()) {
+            logger.severe("VMPAuth backup is still running; keeping the in-memory backup key intact.");
+            return;
+        }
+        if (key != null) {
+            java.util.Arrays.fill(key, (byte) 0);
+            key = null;
+        }
+    }
+
     public int getBackupCount() throws IOException {
         try (Stream<Path> stream = Files.list(backupFolder)) {
             return (int) stream.filter(LocalBackupManager::isBackupFile).count();
