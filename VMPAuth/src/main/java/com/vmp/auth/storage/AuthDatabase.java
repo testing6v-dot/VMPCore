@@ -69,6 +69,13 @@ public final class AuthDatabase implements AutoCloseable {
                       expires_at INTEGER NOT NULL
                     )
                     """);
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                      username TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,
+                      code_hash TEXT NOT NULL UNIQUE,
+                      expires_at INTEGER NOT NULL
+                    )
+                    """);
         }
         restrictPermissions(file, false);
         restrictSidecarPermissions();
@@ -111,6 +118,82 @@ public final class AuthDatabase implements AutoCloseable {
             statement.setString(2, codeHash);
             statement.setLong(3, expiresAt);
             return statement.executeUpdate() == 1;
+        }
+    }
+
+    public synchronized boolean createPasswordResetToken(String username, String codeHash, long expiresAt)
+            throws SQLException {
+        requireOpen();
+        if (!hasUsername(username)) {
+            return false;
+        }
+        try (PreparedStatement cleanup = connection.prepareStatement(
+                "DELETE FROM password_reset_tokens WHERE expires_at <= ?")) {
+            cleanup.setLong(1, System.currentTimeMillis());
+            cleanup.executeUpdate();
+        }
+        try (PreparedStatement statement = connection.prepareStatement(
+                "INSERT OR REPLACE INTO password_reset_tokens(username, code_hash, expires_at) VALUES(?,?,?)")) {
+            statement.setString(1, username);
+            statement.setString(2, codeHash);
+            statement.setLong(3, expiresAt);
+            return statement.executeUpdate() == 1;
+        }
+    }
+
+    /**
+     * The reset token, account identity, password update and token consumption
+     * are verified in one transaction so a reset code cannot be reused.
+     */
+    public synchronized boolean updatePasswordWithResetToken(
+            UUID uuid, String username, String passwordHash, String resetCodeHash) throws SQLException {
+        requireOpen();
+        boolean previousAutoCommit = connection.getAutoCommit();
+        connection.setAutoCommit(false);
+        try {
+            try (PreparedStatement token = connection.prepareStatement(
+                    "SELECT 1 FROM password_reset_tokens WHERE username = ? COLLATE NOCASE " +
+                            "AND code_hash = ? AND expires_at > ?")) {
+                token.setString(1, username);
+                token.setString(2, resetCodeHash);
+                token.setLong(3, System.currentTimeMillis());
+                try (ResultSet result = token.executeQuery()) {
+                    if (!result.next()) {
+                        connection.rollback();
+                        return false;
+                    }
+                }
+            }
+
+            try (PreparedStatement account = connection.prepareStatement(
+                    "UPDATE accounts SET password_hash = ?, failed_attempts = 0, locked_until = 0 " +
+                            "WHERE player_uuid = ? AND username = ? COLLATE NOCASE")) {
+                account.setString(1, passwordHash);
+                account.setString(2, uuid.toString());
+                account.setString(3, username);
+                if (account.executeUpdate() != 1) {
+                    connection.rollback();
+                    return false;
+                }
+            }
+
+            try (PreparedStatement consume = connection.prepareStatement(
+                    "DELETE FROM password_reset_tokens WHERE username = ? COLLATE NOCASE AND code_hash = ?")) {
+                consume.setString(1, username);
+                consume.setString(2, resetCodeHash);
+                if (consume.executeUpdate() != 1) {
+                    connection.rollback();
+                    return false;
+                }
+            }
+
+            connection.commit();
+            return true;
+        } catch (SQLException exception) {
+            connection.rollback();
+            throw exception;
+        } finally {
+            connection.setAutoCommit(previousAutoCommit);
         }
     }
 
