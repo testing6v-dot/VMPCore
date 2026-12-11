@@ -40,6 +40,10 @@ public final class AuthUi {
         this.authManager = authManager;
     }
 
+    public void clearLawsSession(UUID uuid) {
+        lawsSessions.remove(uuid);
+    }
+
     public void openMain(Player player, boolean registered) {
         lawsSessions.remove(player.getUniqueId());
         if (isBedrock(player)) {
