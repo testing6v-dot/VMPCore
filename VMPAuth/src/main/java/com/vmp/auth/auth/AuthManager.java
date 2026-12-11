@@ -496,9 +496,8 @@ public final class AuthManager {
             return false;
         }
 
-        String normalized = new String(password).toLowerCase(java.util.Locale.ROOT);
         for (String blocked : plugin.getConfig().getStringList("passwords.blocked")) {
-            if (blocked != null && normalized.equals(blocked.toLowerCase(java.util.Locale.ROOT))) {
+            if (blocked != null && equalsIgnoreCase(password, blocked)) {
                 return false;
             }
         }
@@ -514,6 +513,19 @@ public final class AuthManager {
             descending &= current == previous - 1;
         }
         return !allSame && !ascending && !descending;
+    }
+
+    private static boolean equalsIgnoreCase(char[] password, String candidate) {
+        if (candidate.length() != password.length) {
+            return false;
+        }
+        for (int index = 0; index < password.length; index++) {
+            if (Character.toLowerCase(password[index])
+                    != Character.toLowerCase(candidate.charAt(index))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void completeRegistration(UUID uuid, String rawPassword, String username, String inviteCodeHash, UUID sessionToken) {
