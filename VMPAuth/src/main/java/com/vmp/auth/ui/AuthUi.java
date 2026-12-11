@@ -184,19 +184,7 @@ public final class AuthUi {
                 if (authManager == null) {
                     return true;
                 }
-                final boolean registered;
-                try {
-                    registered = plugin.getDatabase().find(player.getUniqueId()) != null;
-                } catch (Exception exception) {
-                    plugin.getLogger().severe("Could not read account state from the authentication menu.");
-                    player.kickPlayer("تعذر التحقق من حسابك. حاول لاحقًا.");
-                    return true;
-                }
-                if (registered) {
-                    authManager.beginLogin(player);
-                } else {
-                    authManager.beginRegister(player);
-                }
+                authManager.selectMainAction(player);
             }
         } else if (LAWS_TITLE.equals(title)) {
             if (slot == 29) {
