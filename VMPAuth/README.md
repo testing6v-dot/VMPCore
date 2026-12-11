@@ -47,6 +47,7 @@ The Argon2id defaults meet the minimum parameter set in the OWASP Password Stora
 
 VMPAuth stores only authentication-related records:
 - Player UUID and current username
+- Username-bound registration invitation hashes and expiration times (never the plaintext codes)
 - Argon2id password hash
 - Registration and last-login timestamps
 - Failed-login count and temporary lockout timestamp
