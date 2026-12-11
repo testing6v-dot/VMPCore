@@ -108,12 +108,12 @@ public final class AuthManager {
     }
 
     public void beginRegister(Player player) {
-        pending.put(player.getUniqueId(), new PendingInput(InputStep.REGISTER_PASSWORD, null, player.getName()));
+        setPending(player.getUniqueId(), new PendingInput(InputStep.REGISTER_PASSWORD, null, player.getName()));
         ui.promptChat(player, "اكتب كلمة مرور جديدة في الشات. رسالتك هتتمنع من الظهور للآخرين.");
     }
 
     public void beginLogin(Player player) {
-        pending.put(player.getUniqueId(), new PendingInput(InputStep.LOGIN_PASSWORD, null, player.getName()));
+        setPending(player.getUniqueId(), new PendingInput(InputStep.LOGIN_PASSWORD, null, player.getName()));
         ui.promptChat(player, "اكتب كلمة مرور حسابك في الشات. رسالتك هتتمنع من الظهور للآخرين.");
     }
 
@@ -140,7 +140,7 @@ public final class AuthManager {
                     promptAgain(uuid, false, "كلمة المرور لازم تكون من 12 إلى 64 حرف.");
                     return true;
                 }
-                pending.put(uuid, new PendingInput(InputStep.REGISTER_CONFIRM, first, current.username));
+                setPending(uuid, new PendingInput(InputStep.REGISTER_CONFIRM, first, current.username));
                 tell(uuid, "أكد كلمة المرور الجديدة بكتابتها مرة تانية في الشات.");
             }
             case REGISTER_CONFIRM -> {
@@ -404,6 +404,13 @@ public final class AuthManager {
             plugin.getLogger().warning("VMPAuth worker queue is full; request safely rejected.");
             tell(uuid, "نظام الدخول مشغول حاليًا. حاول مرة أخرى بعد لحظات.");
             return false;
+        }
+    }
+
+    private void setPending(UUID uuid, PendingInput next) {
+        PendingInput previous = pending.put(uuid, next);
+        if (previous != null) {
+            previous.clear();
         }
     }
 
