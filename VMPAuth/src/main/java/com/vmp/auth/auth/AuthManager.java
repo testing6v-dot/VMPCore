@@ -34,14 +34,14 @@ public final class AuthManager {
         private final InputStep step;
         private final char[] firstPassword;
         private final String username;
-        private final String inviteCode;
+        private final String inviteCodeHash;
         private final UUID sessionToken;
 
-        private PendingInput(InputStep step, char[] firstPassword, String username, String inviteCode, UUID sessionToken) {
+        private PendingInput(InputStep step, char[] firstPassword, String username, String inviteCodeHash, UUID sessionToken) {
             this.step = step;
             this.firstPassword = firstPassword;
             this.username = username;
-            this.inviteCode = inviteCode;
+            this.inviteCodeHash = inviteCodeHash;
             this.sessionToken = sessionToken;
         }
 
@@ -88,8 +88,40 @@ public final class AuthManager {
         authenticated.remove(uuid);
         clearPending(uuid);
 
-        if (!submitWork(uuid, sessionToken, () -> {
-            boolean registered;
+        long timeoutSeconds = Math.max(15L,
+                Math.min(600L, plugin.getConfig().getLong("login.timeout-seconds", 120L)));
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            Player current = Bukkit.getPlayer(uuid);
+            if (current != null && current.isOnline()
+                    && isCurrentSession(uuid, sessionToken) && !canPlay(uuid)) {
+                current.kickPlayer("انتهت مهلة تسجيل الدخول. ادخل مرة أخرى وحاول تسجيل الدخول.");
+            }
+        }, timeoutSeconds * 20L);
+
+        long reminderSeconds = Math.max(5L,
+                Math.min(60L, plugin.getConfig().getLong("login.reminder-interval-seconds", 20L)));
+        final org.bukkit.scheduler.BukkitTask[] reminderTask = new org.bukkit.scheduler.BukkitTask[1];
+        reminderTask[0] = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            Player current = Bukkit.getPlayer(uuid);
+            if (current == null || !current.isOnline()
+                    || !isCurrentSession(uuid, sessionToken) || canPlay(uuid)) {
+                reminderTask[0].cancel();
+                return;
+            }
+            current.sendMessage("§eVMPAuth §8» §fسجّل الدخول من القائمة باستخدام §b/vmpauth§f.");
+        }, reminderSeconds * 20L, reminderSeconds * 20L);
+
+        openMainMenu(player);
+    }
+
+    public void openMainMenu(Player player) {
+        UUID uuid = player.getUniqueId();
+        UUID sessionToken = sessions.get(uuid);
+        if (sessionToken == null || canPlay(uuid)) {
+            return;
+        }
+        submitWork(uuid, sessionToken, () -> {
+            final boolean registered;
             try {
                 registered = database.find(uuid) != null;
             } catch (SQLException exception) {
@@ -98,19 +130,44 @@ public final class AuthManager {
                 kickForStorageFailure(uuid, sessionToken);
                 return;
             }
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                Player current = Bukkit.getPlayer(uuid);
+                if (current != null && current.isOnline()
+                        && isCurrentSession(uuid, sessionToken) && !canPlay(uuid)) {
+                    ui.openMain(current, registered);
+                }
+            });
+        });
+    }
 
-            if (!isCurrentSession(uuid, sessionToken)) {
+    public void selectMainAction(Player player) {
+        UUID uuid = player.getUniqueId();
+        UUID sessionToken = sessions.get(uuid);
+        if (sessionToken == null || canPlay(uuid)) {
+            return;
+        }
+        submitWork(uuid, sessionToken, () -> {
+            final boolean registered;
+            try {
+                registered = database.find(uuid) != null;
+            } catch (SQLException exception) {
+                plugin.getLogger().severe("Could not read account state from the authentication menu.");
+                kickForStorageFailure(uuid, sessionToken);
                 return;
             }
             Bukkit.getScheduler().runTask(plugin, () -> {
                 Player current = Bukkit.getPlayer(uuid);
-                if (current != null && current.isOnline() && isCurrentSession(uuid, sessionToken)) {
-                    ui.openMain(current, registered);
+                if (current == null || !current.isOnline()
+                        || !isCurrentSession(uuid, sessionToken) || canPlay(uuid)) {
+                    return;
+                }
+                if (registered) {
+                    beginLogin(current);
+                } else {
+                    beginRegister(current);
                 }
             });
-        })) {
-            kickForStorageFailure(uuid, sessionToken);
-        }
+        });
     }
 
     public UUID sessionToken(UUID uuid) {
@@ -175,8 +232,9 @@ public final class AuthManager {
                     reopen(uuid, current.sessionToken);
                     return true;
                 }
+                String inviteCodeHash = AuthDatabase.hashInviteCode(input);
                 setPending(uuid, new PendingInput(InputStep.REGISTER_PASSWORD, null,
-                        current.username, input, current.sessionToken));
+                        current.username, inviteCodeHash, current.sessionToken));
                 tell(uuid, current.sessionToken, "اكتب كلمة مرور جديدة من 12 إلى 64 حرفًا.");
             }
             case REGISTER_PASSWORD -> {
@@ -188,7 +246,7 @@ public final class AuthManager {
                     return true;
                 }
                 setPending(uuid, new PendingInput(InputStep.REGISTER_CONFIRM, first,
-                        current.username, current.inviteCode, current.sessionToken));
+                        current.username, current.inviteCodeHash, current.sessionToken));
                 tell(uuid, current.sessionToken, "أكد كلمة المرور الجديدة بكتابتها مرة تانية في الشات.");
             }
             case REGISTER_CONFIRM -> {
@@ -202,7 +260,7 @@ public final class AuthManager {
                     return true;
                 }
                 current.clear();
-                completeRegistration(uuid, input, current.username, current.inviteCode, current.sessionToken);
+                completeRegistration(uuid, input, current.username, current.inviteCodeHash, current.sessionToken);
             }
             case LOGIN_PASSWORD -> completeLogin(uuid, input, current.username, current.sessionToken);
         }
@@ -238,7 +296,7 @@ public final class AuthManager {
             reopen(uuid, sessionToken);
             return;
         }
-        completeRegistration(uuid, first, username, inviteCode, sessionToken);
+        completeRegistration(uuid, first, username, AuthDatabase.hashInviteCode(inviteCode), sessionToken);
     }
 
     public void submitBedrockLogin(UUID uuid, UUID sessionToken, String username, String password) {
@@ -265,16 +323,16 @@ public final class AuthManager {
         return password.length >= minimum && password.length <= maximum;
     }
 
-    private void completeRegistration(UUID uuid, String rawPassword, String username, String inviteCode, UUID sessionToken) {
+    private void completeRegistration(UUID uuid, String rawPassword, String username, String inviteCodeHash, UUID sessionToken) {
         if (rawPassword.length() > plugin.getConfig().getInt("passwords.maximum-length", 64)) {
             tell(uuid, sessionToken, "الحد الأقصى لطول كلمة المرور 64 حرفًا.");
             reopen(uuid, sessionToken);
             return;
         }
-        completeRegistration(uuid, rawPassword.toCharArray(), username, inviteCode, sessionToken);
+        completeRegistration(uuid, rawPassword.toCharArray(), username, inviteCodeHash, sessionToken);
     }
 
-    private void completeRegistration(UUID uuid, char[] password, String username, String inviteCode, UUID sessionToken) {
+    private void completeRegistration(UUID uuid, char[] password, String username, String inviteCodeHash, UUID sessionToken) {
         if (!isCurrentSession(uuid, sessionToken)) {
             Arrays.fill(password, '\0');
             return;
@@ -287,8 +345,7 @@ public final class AuthManager {
                     int iterations = plugin.getConfig().getInt("passwords.argon2id.iterations", 2);
                     int parallelism = plugin.getConfig().getInt("passwords.argon2id.parallelism", 1);
                     String hash = PasswordHasher.hash(password, memory, iterations, parallelism);
-                    created = database.createAccountWithInvite(uuid, username, hash,
-                            AuthDatabase.hashInviteCode(inviteCode));
+                    created = database.createAccountWithInvite(uuid, username, hash, inviteCodeHash);
                 }
             } catch (Exception exception) {
                 plugin.getLogger().severe("Account registration failed because local storage is unavailable.");
@@ -441,19 +498,24 @@ public final class AuthManager {
     }
 
     private void reopen(UUID uuid, UUID sessionToken) {
-        Bukkit.getScheduler().runTask(plugin, () -> {
-            Player player = Bukkit.getPlayer(uuid);
-            if (player == null || !player.isOnline() || !isCurrentSession(uuid, sessionToken)
-                    || canPlay(uuid)) {
+        if (!submitWork(uuid, sessionToken, () -> {
+            final boolean registered;
+            try {
+                registered = database.find(uuid) != null;
+            } catch (SQLException exception) {
+                kickForStorageFailure(uuid, sessionToken);
                 return;
             }
-            try {
-                boolean registered = database.find(uuid) != null;
-                ui.openMain(player, registered);
-            } catch (SQLException exception) {
-                player.kickPlayer("تعذر الوصول لبيانات حسابك. حاول لاحقًا.");
-            }
-        });
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                Player player = Bukkit.getPlayer(uuid);
+                if (player != null && player.isOnline() && isCurrentSession(uuid, sessionToken)
+                        && !canPlay(uuid)) {
+                    ui.openMain(player, registered);
+                }
+            });
+        })) {
+            tell(uuid, sessionToken, "نظام الدخول مشغول حاليًا. حاول مرة أخرى بعد لحظات.");
+        }
     }
 
     private void kickForStorageFailure(UUID uuid, UUID sessionToken) {
