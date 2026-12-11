@@ -5,7 +5,7 @@ api-version: '26.2'
 load: POSTWORLD
 authors: [VMP Team]
 description: Local-first authentication and laws acceptance for VMP.
-softdepend: [floodgate]
+depend: [floodgate]
 commands:
   vmpauth:
     description: Open the VMP secure account menu.
