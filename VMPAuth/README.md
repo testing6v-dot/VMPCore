@@ -20,8 +20,11 @@ A standalone local-first authentication and laws-acceptance plugin for the VMP P
 - A per-connection token prevents an old async login/form response from authenticating a later reconnect.
 - Unauthenticated players cannot move, chat, run ordinary commands, interact, build, drop/pick up items, switch hand items, or damage entities.
 - Laws agreement is stored by UUID and version. A new laws version requires a new agreement.
-- Bounded background worker queue and serialized per-player authentication operations.
-- Five failed password attempts trigger a temporary lockout.
+- Bounded background worker queue; menu/account reads, password hashing, and invite database operations stay off the Paper main thread.
+- Five failed password attempts trigger a temporary lockout; the counter starts fresh after the cooldown expires.
+- Configurable authentication timeout and periodic reminders for players who have not logged in.
+- Optional local denylist for weak passwords, plus basic rejection of repeated and ascending/descending character sequences.
+- Admin invitation and manual-backup commands require both a successful authenticated session and the admin permission when used in-game. Console use remains available to server operators.
 - No session is remembered after disconnect.
 
 ## Registration invitations
@@ -40,6 +43,7 @@ The default lifetime is 24 hours; the allowed range is 1–168 hours. The genera
 - Default Argon2id costs: 19,456 KiB memory, 2 iterations, 1 lane.
 - The current minimum password length is 12 characters; maximum is 64.
 - Passwords are never written to the plugin logs or stored in the SQLite database as plaintext.
+- Java players currently submit the password/invitation as a chat message that VMPAuth cancels before normal broadcasting. VMPAuth does not broadcast or log it, but other plugins that listen to cancelled chat events could still inspect it. A native Paper dialog input should replace this before treating the Java input path as fully private.
 
 The Argon2id defaults meet the minimum parameter set in the OWASP Password Storage guidance. Benchmark the parameters on the actual host before production because password hashing intentionally consumes CPU and memory.
 
@@ -64,6 +68,8 @@ It does not store IP addresses, chat history, inventories, worlds, Bedrock XUIDs
 - A verified backup is created at startup, then every 10 minutes, and after account registration or laws acceptance.
 - Default retention: 144 backup files.
 - Each new backup is decrypted and checked with SQLite `PRAGMA integrity_check` before it is published.
+- The SQLite file, backup key, backup folder, and temporary snapshot files use owner-only POSIX permissions where the hosting filesystem supports them; verify host ACLs on non-POSIX storage.
+- Backups are always encrypted; there is no setting to disable encryption.
 - On startup, a missing/corrupt database is restored only from an authenticated backup that passes integrity check. If no valid backup exists, the plugin stops instead of silently creating an empty account database.
 
 The backup key and encrypted backups are both stored on the same hosting filesystem because this branch is configured as local-only. This protects against some database-file corruption, but it cannot protect against loss of the entire hosting storage or an administrator who can read both the key and backup files. Do not delete `backup.key`; without it, old backups cannot be decrypted. If the live database is healthy but the key is lost, the plugin creates a new key and warns that old backups are no longer usable.
@@ -71,6 +77,10 @@ The backup key and encrypted backups are both stored on the same hosting filesys
 ## Build
 
 The workflow `.github/workflows/vmpauth-build.yml` builds this module with Java 25. On a successful GitHub Actions run, download the artifact named `VMPAuth`; it contains `VMPAuth.jar`.
+
+## Automated checks
+
+GitHub Actions runs JUnit tests for Argon2id hashing, invitation binding/expiry/single-use behavior, duplicate usernames, and encrypted-backup restore. These are isolated unit tests; they do not replace testing the plugin inside a real Paper/Floodgate server.
 
 ## Deployment warning
 
