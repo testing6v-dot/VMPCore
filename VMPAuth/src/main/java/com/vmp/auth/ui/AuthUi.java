@@ -91,12 +91,15 @@ public final class AuthUi {
                 authManager.submitBedrockLogin(uuid, sessionToken, username, password);
             });
         } else {
-            builder.input("كلمة المرور الجديدة", "من 12 إلى 64 حرفًا", "")
+            builder.input("كود دعوة التسجيل", "الكود المخصص لاسمك", "")
+                    .input("كلمة المرور الجديدة", "من 12 إلى 64 حرفًا", "")
                     .input("تأكيد كلمة المرور", "اكتبها مرة أخرى", "");
             builder.validResultHandler(response -> {
+                String inviteCode = response.next();
                 String password = response.next();
                 String confirmation = response.next();
-                authManager.submitBedrockRegistration(uuid, sessionToken, username, password, confirmation);
+                authManager.submitBedrockRegistration(
+                        uuid, sessionToken, username, inviteCode, password, confirmation);
             });
         }
         builder.closedOrInvalidResultHandler(() -> {
@@ -181,10 +184,13 @@ public final class AuthUi {
                 if (authManager == null) {
                     return true;
                 }
-                boolean registered = false;
+                final boolean registered;
                 try {
                     registered = plugin.getDatabase().find(player.getUniqueId()) != null;
-                } catch (Exception ignored) {
+                } catch (Exception exception) {
+                    plugin.getLogger().severe("Could not read account state from the authentication menu.");
+                    player.kickPlayer("تعذر التحقق من حسابك. حاول لاحقًا.");
+                    return true;
                 }
                 if (registered) {
                     authManager.beginLogin(player);
