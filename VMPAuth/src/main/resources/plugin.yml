@@ -6,6 +6,7 @@ load: POSTWORLD
 authors: [VMP Team]
 description: Local-first authentication and laws acceptance for VMP.
 depend: [floodgate]
+softdepend: [ViaVersion]
 commands:
   vmpauth:
     description: Open the VMP secure account menu.
