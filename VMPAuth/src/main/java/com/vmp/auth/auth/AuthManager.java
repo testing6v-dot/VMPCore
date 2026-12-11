@@ -27,7 +27,10 @@ public final class AuthManager {
         REGISTER_INVITE,
         REGISTER_PASSWORD,
         REGISTER_CONFIRM,
-        LOGIN_PASSWORD
+        LOGIN_PASSWORD,
+        CHANGE_OLD_PASSWORD,
+        CHANGE_NEW_PASSWORD,
+        CHANGE_CONFIRM
     }
 
     private static final class PendingInput {
@@ -59,6 +62,7 @@ public final class AuthManager {
     private final ThreadPoolExecutor workers;
     private final ConcurrentHashMap<UUID, PendingInput> pending = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, UUID> sessions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, UUID> authGuardTokens = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> authenticated = ConcurrentHashMap.newKeySet();
     private final Object[] accountLocks = new Object[64];
 
@@ -88,12 +92,21 @@ public final class AuthManager {
         authenticated.remove(uuid);
         clearPending(uuid);
 
+        scheduleAuthenticationGuards(uuid, sessionToken);
+        openMainMenu(player);
+    }
+
+    private void scheduleAuthenticationGuards(UUID uuid, UUID sessionToken) {
+        UUID guardToken = UUID.randomUUID();
+        authGuardTokens.put(uuid, guardToken);
+
         long timeoutSeconds = Math.max(15L,
                 Math.min(600L, plugin.getConfig().getLong("login.timeout-seconds", 120L)));
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             Player current = Bukkit.getPlayer(uuid);
             if (current != null && current.isOnline()
-                    && isCurrentSession(uuid, sessionToken) && !canPlay(uuid)) {
+                    && isCurrentSession(uuid, sessionToken)
+                    && guardToken.equals(authGuardTokens.get(uuid)) && !canPlay(uuid)) {
                 current.kickPlayer("انتهت مهلة تسجيل الدخول. ادخل مرة أخرى وحاول تسجيل الدخول.");
             }
         }, timeoutSeconds * 20L);
@@ -104,14 +117,13 @@ public final class AuthManager {
         reminderTask[0] = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             Player current = Bukkit.getPlayer(uuid);
             if (current == null || !current.isOnline()
-                    || !isCurrentSession(uuid, sessionToken) || canPlay(uuid)) {
+                    || !isCurrentSession(uuid, sessionToken)
+                    || !guardToken.equals(authGuardTokens.get(uuid)) || canPlay(uuid)) {
                 reminderTask[0].cancel();
                 return;
             }
             current.sendMessage("§eVMPAuth §8» §fسجّل الدخول من القائمة باستخدام §b/vmpauth§f.");
         }, reminderSeconds * 20L, reminderSeconds * 20L);
-
-        openMainMenu(player);
     }
 
     public void openMainMenu(Player player) {
@@ -208,6 +220,33 @@ public final class AuthManager {
         ui.promptChat(player, "اكتب كلمة مرور حسابك في الشات. رسالتك هتتمنع من الظهور للآخرين.");
     }
 
+    public void beginChangePassword(Player player) {
+        UUID uuid = player.getUniqueId();
+        UUID sessionToken = sessions.get(uuid);
+        if (sessionToken == null || !canPlay(uuid)) {
+            player.sendMessage("§cلازم تكون مسجل الدخول لتغيير كلمة المرور.");
+            return;
+        }
+        clearPending(uuid);
+        setPending(uuid, new PendingInput(InputStep.CHANGE_OLD_PASSWORD, null,
+                player.getName(), null, sessionToken));
+        ui.promptChat(player, "اكتب كلمة المرور الحالية لتأكيد هويتك.");
+    }
+
+    public void logout(Player player) {
+        UUID uuid = player.getUniqueId();
+        UUID sessionToken = sessions.get(uuid);
+        if (sessionToken == null || !authenticated.remove(uuid)) {
+            player.sendMessage("§cأنت مش مسجل الدخول حاليًا.");
+            return;
+        }
+        clearPending(uuid);
+        ui.clearLawsSession(uuid);
+        scheduleAuthenticationGuards(uuid, sessionToken);
+        player.sendMessage("§eتم تسجيل خروجك. لازم تسجل الدخول تاني قبل اللعب.");
+        openMainMenu(player);
+    }
+
     /**
      * Called after the Paper chat event is cancelled. VMPAuth never broadcasts or logs this input.
      */
@@ -265,6 +304,32 @@ public final class AuthManager {
                 completeRegistration(uuid, input, current.username, current.inviteCodeHash, current.sessionToken);
             }
             case LOGIN_PASSWORD -> completeLogin(uuid, input, current.username, current.sessionToken);
+            case CHANGE_OLD_PASSWORD -> verifyCurrentPasswordForChange(
+                    uuid, input.toCharArray(), current.username, current.sessionToken);
+            case CHANGE_NEW_PASSWORD -> {
+                char[] newPassword = input.toCharArray();
+                if (!validPassword(newPassword)) {
+                    Arrays.fill(newPassword, '\0');
+                    tell(uuid, current.sessionToken, "كلمة المرور الجديدة ضعيفة أو لا تطابق شروط VMP.");
+                    beginChangePasswordForSession(uuid, current.username, current.sessionToken);
+                    return true;
+                }
+                setPending(uuid, new PendingInput(InputStep.CHANGE_CONFIRM, newPassword,
+                        current.username, null, current.sessionToken));
+                tell(uuid, current.sessionToken, "أكد كلمة المرور الجديدة بكتابتها مرة ثانية.");
+            }
+            case CHANGE_CONFIRM -> {
+                char[] confirmation = input.toCharArray();
+                boolean matches = constantTimeEquals(current.firstPassword, confirmation);
+                Arrays.fill(confirmation, '\0');
+                current.clear();
+                if (!matches) {
+                    tell(uuid, current.sessionToken, "كلمتا المرور غير متطابقتين. ابدأ تغيير كلمة المرور من جديد.");
+                    beginChangePasswordForSession(uuid, current.username, current.sessionToken);
+                    return true;
+                }
+                completePasswordChange(uuid, input.toCharArray(), current.username, current.sessionToken);
+            }
         }
         current.clear();
         return true;
@@ -306,6 +371,111 @@ public final class AuthManager {
             return;
         }
         completeLogin(uuid, password, username, sessionToken);
+    }
+
+    private void beginChangePasswordForSession(UUID uuid, String username, UUID sessionToken) {
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player != null && player.isOnline() && canPlay(uuid)
+                    && isCurrentSession(uuid, sessionToken)) {
+                setPending(uuid, new PendingInput(InputStep.CHANGE_OLD_PASSWORD,
+                        null, username, null, sessionToken));
+                ui.promptChat(player, "اكتب كلمة المرور الحالية لتأكيد هويتك.");
+            }
+        });
+    }
+
+    private void verifyCurrentPasswordForChange(
+            UUID uuid, char[] currentPassword, String username, UUID sessionToken) {
+        if (!canPlay(uuid) || !submitWork(uuid, sessionToken, () -> {
+            String failure = null;
+            boolean valid = false;
+            try {
+                AuthDatabase.Account account = database.find(uuid);
+                if (account == null) {
+                    failure = "تعذر العثور على حسابك.";
+                } else {
+                    long now = System.currentTimeMillis();
+                    if (account.lockedUntil() > now) {
+                        long seconds = Math.max(1, (account.lockedUntil() - now + 999) / 1000);
+                        failure = "محاولات كثيرة. جرّب بعد " + seconds + " ثانية.";
+                    } else if (PasswordHasher.verify(currentPassword, account.passwordHash())) {
+                        valid = true;
+                    } else {
+                        int attempts = account.lockedUntil() > 0
+                                ? 1 : Math.min(Integer.MAX_VALUE, account.failedAttempts() + 1);
+                        int maximum = Math.max(1,
+                                Math.min(20, plugin.getConfig().getInt("login.max-failed-attempts", 5)));
+                        long lockoutSeconds = Math.max(30L,
+                                Math.min(3600L, plugin.getConfig().getLong("login.lockout-seconds", 300L)));
+                        long lockUntil = attempts >= maximum ? now + lockoutSeconds * 1000L : 0L;
+                        database.recordFailedLogin(uuid, attempts, lockUntil);
+                        failure = lockUntil > 0
+                                ? "محاولات التحقق انتهت. انتظر مدة الحظر قبل المحاولة."
+                                : "كلمة المرور الحالية غير صحيحة.";
+                    }
+                }
+            } catch (Exception exception) {
+                plugin.getLogger().severe("Password-change verification failed due to a storage error.");
+                plugin.getLogger().severe(exception.getMessage());
+                failure = "تعذر التحقق من كلمة المرور بسبب مشكلة في قاعدة البيانات.";
+            } finally {
+                Arrays.fill(currentPassword, '\0');
+            }
+
+            if (!isCurrentSession(uuid, sessionToken)) {
+                return;
+            }
+            final boolean verified = valid;
+            final String message = failure;
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                Player player = Bukkit.getPlayer(uuid);
+                if (player == null || !player.isOnline() || !canPlay(uuid)
+                        || !isCurrentSession(uuid, sessionToken)) {
+                    return;
+                }
+                if (verified) {
+                    setPending(uuid, new PendingInput(InputStep.CHANGE_NEW_PASSWORD,
+                            null, username, null, sessionToken));
+                    ui.promptChat(player, "اكتب كلمة مرور جديدة من 12 إلى 64 حرفًا.");
+                } else {
+                    player.sendMessage("§c" + (message == null ? "تعذر التحقق من كلمة المرور." : message));
+                }
+            });
+        })) {
+            Arrays.fill(currentPassword, '\0');
+        }
+    }
+
+    private void completePasswordChange(UUID uuid, char[] newPassword,
+                                        String username, UUID sessionToken) {
+        if (!canPlay(uuid) || !submitWork(uuid, sessionToken, () -> {
+            boolean updated = false;
+            try {
+                int memory = plugin.getConfig().getInt("passwords.argon2id.memory-kib", 19456);
+                int iterations = plugin.getConfig().getInt("passwords.argon2id.iterations", 2);
+                int parallelism = plugin.getConfig().getInt("passwords.argon2id.parallelism", 1);
+                String hash = PasswordHasher.hash(newPassword, memory, iterations, parallelism);
+                updated = database.updatePassword(uuid, hash);
+            } catch (Exception exception) {
+                plugin.getLogger().severe("Could not update account password.");
+                plugin.getLogger().severe(exception.getMessage());
+            } finally {
+                Arrays.fill(newPassword, '\0');
+            }
+
+            if (!isCurrentSession(uuid, sessionToken)) {
+                return;
+            }
+            if (updated) {
+                requestBackup();
+                tell(uuid, sessionToken, "§aتم تغيير كلمة المرور بنجاح.");
+            } else {
+                tell(uuid, sessionToken, "تعذر تغيير كلمة المرور. حسابك لم يتغير.");
+            }
+        })) {
+            Arrays.fill(newPassword, '\0');
+        }
     }
 
     private static boolean constantTimeEquals(char[] left, char[] right) {
@@ -508,6 +678,7 @@ public final class AuthManager {
             Player player = Bukkit.getPlayer(uuid);
             if (player != null && player.isOnline() && isCurrentSession(uuid, sessionToken)) {
                 authenticated.add(uuid);
+                authGuardTokens.remove(uuid);
                 clearPending(uuid);
                 ui.clearLawsSession(uuid);
                 player.sendMessage("§aتم تسجيل الدخول والموافقة على القوانين. أهلاً بك في VMP!");
@@ -603,6 +774,7 @@ public final class AuthManager {
         ui.clearLawsSession(uuid);
         sessions.remove(uuid);
         authenticated.remove(uuid);
+        authGuardTokens.remove(uuid);
         clearPending(uuid);
     }
 
@@ -610,6 +782,7 @@ public final class AuthManager {
         pending.values().forEach(PendingInput::clear);
         pending.clear();
         sessions.clear();
+        authGuardTokens.clear();
         authenticated.clear();
         workers.shutdown();
         try {
