@@ -119,6 +119,79 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
             return true;
         }
 
+        if (args.length == 1 && args[0].equalsIgnoreCase("recover")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage("This command can only be used by a player.");
+                return true;
+            }
+            authManager.beginPasswordRecovery(player);
+            return true;
+        }
+
+        if (args.length >= 1 && args[0].equalsIgnoreCase("reset")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage("§cلأمان كود الاستعادة، استخدم الأمر من داخل اللعبة بعد تسجيل الدخول.");
+                return true;
+            }
+            if (!authManager.canPlay(player.getUniqueId())) {
+                sender.sendMessage("§cسجّل الدخول أولًا قبل استخدام أوامر الإدارة.");
+                return true;
+            }
+            if (!player.hasPermission("vmpauth.admin")) {
+                sender.sendMessage("§cليس لديك صلاحية لهذا الأمر.");
+                return true;
+            }
+            if (args.length < 2 || args.length > 3) {
+                sender.sendMessage("§eالاستخدام: /vmpauth reset <اسم_اللاعب> [مدة_بالساعات]");
+                return true;
+            }
+            String targetName = args[1];
+            if (targetName.length() < 1 || targetName.length() > 32
+                    || !targetName.matches("[\\p{L}\\p{N}_.-]+")) {
+                sender.sendMessage("§cاسم اللاعب غير صالح.");
+                return true;
+            }
+            long hours = 4L;
+            if (args.length == 3) {
+                try {
+                    hours = Long.parseLong(args[2]);
+                } catch (NumberFormatException exception) {
+                    sender.sendMessage("§cالمدة لازم تكون رقمًا من 1 إلى 72 ساعة.");
+                    return true;
+                }
+            }
+            if (hours < 1L || hours > 72L) {
+                sender.sendMessage("§cالمدة المسموحة من ساعة واحدة إلى 72 ساعة.");
+                return true;
+            }
+            byte[] random = new byte[24];
+            new SecureRandom().nextBytes(random);
+            String code = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+            java.util.Arrays.fill(random, (byte) 0);
+            String codeHash = AuthDatabase.hashInviteCode(code);
+            long expiresAt = System.currentTimeMillis() + hours * 60L * 60L * 1000L;
+            long resetHours = hours;
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                try {
+                    boolean created = database.createPasswordResetToken(targetName, codeHash, expiresAt);
+                    Bukkit.getScheduler().runTask(this, () -> {
+                        if (!created) {
+                            sender.sendMessage("§cلم يتم العثور على حساب مسجل بهذا الاسم.");
+                            return;
+                        }
+                        sender.sendMessage("§aتم إنشاء كود استعادة للاعب §f" + targetName + "§a.");
+                        sender.sendMessage("§eالكود (أرسله للاعب على الخاص فقط): §f" + code);
+                        sender.sendMessage("§7صالح لمدة " + resetHours + " ساعة ويُستخدم مرة واحدة.");
+                    });
+                } catch (SQLException exception) {
+                    getLogger().severe("Could not create a password reset token: " + exception.getMessage());
+                    Bukkit.getScheduler().runTask(this,
+                            () -> sender.sendMessage("§cتعذر إنشاء كود الاستعادة بسبب مشكلة في قاعدة البيانات."));
+                }
+            });
+            return true;
+        }
+
         if (args.length >= 1 && args[0].equalsIgnoreCase("invite")) {
             if (!(sender instanceof Player player)) {
                 sender.sendMessage("§cلأمان كود الدعوة، استخدم الأمر من داخل اللعبة بعد تسجيل الدخول.");
@@ -213,7 +286,7 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
         }
 
         if (!(sender instanceof Player player)) {
-            sender.sendMessage("Usage: /vmpauth | /vmpauth password | /vmpauth logout | /vmpauth invite <player> [hours] | /vmpauth backup now");
+            sender.sendMessage("Usage: /vmpauth | /vmpauth password | /vmpauth logout | /vmpauth recover | /vmpauth invite <player> [hours] | /vmpauth reset <player> [hours] | /vmpauth backup now");
             return true;
         }
 
