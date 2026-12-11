@@ -81,7 +81,7 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (args.length >= 2 && args[0].equalsIgnoreCase("invite")) {
+        if (args.length >= 1 && args[0].equalsIgnoreCase("invite")) {
             if (sender instanceof Player player && !player.hasPermission("vmpauth.admin")) {
                 sender.sendMessage("§cليس لديك صلاحية لهذا الأمر.");
                 return true;
