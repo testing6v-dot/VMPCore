@@ -107,6 +107,47 @@ class AuthDatabaseTest {
     }
 
     @Test
+    void importsOnlySupportedAuthMeSha256AccountsAndIsIdempotent() throws Exception {
+        Path sourceFile = temporaryDirectory.resolve("authme.db");
+        try (var source = java.sql.DriverManager.getConnection("jdbc:sqlite:" + sourceFile);
+             var statement = source.createStatement()) {
+            statement.execute("CREATE TABLE authme (username TEXT, realname TEXT, password TEXT, " +
+                    "regdate INTEGER, lastlogin INTEGER)");
+            statement.execute("INSERT INTO authme(username, realname, password, regdate, lastlogin) VALUES (" +
+                    "'legacyplayer', 'LegacyPlayer', " +
+                    "'$SHA$11aa0706173d7272$dbba96681c2ae4e0bfdf226d70fbbc5e4ee3d8071faa613bc533fe8a64817d10', " +
+                    "1000, 2000)");
+            statement.execute("INSERT INTO authme(username, realname, password, regdate, lastlogin) VALUES (" +
+                    "'unsupported', 'Unsupported', 'not-an-authme-sha256-hash', 1000, 2000)");
+        }
+
+        AuthDatabase database = new AuthDatabase(temporaryDirectory.resolve("vmpauth.sqlite"));
+        database.open();
+        try {
+            AuthDatabase.AuthMeImportResult first = database.importAuthMeSqlite(sourceFile);
+            assertEquals(1, first.imported());
+            assertEquals(0, first.skipped());
+            assertEquals(1, first.unsupported());
+
+            UUID expectedUuid = UUID.nameUUIDFromBytes(
+                    "OfflinePlayer:LegacyPlayer".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            AuthDatabase.Account imported = database.find(expectedUuid);
+            assertNotNull(imported);
+            assertEquals("LegacyPlayer", imported.username());
+            assertTrue(imported.passwordHash().startsWith("authme-sha256$"));
+            assertEquals(1000L, imported.registeredAt());
+            assertEquals(2000L, imported.lastLoginAt());
+
+            AuthDatabase.AuthMeImportResult second = database.importAuthMeSqlite(sourceFile);
+            assertEquals(0, second.imported());
+            assertEquals(1, second.skipped());
+            assertEquals(1, second.unsupported());
+        } finally {
+            database.close();
+        }
+    }
+
+    @Test
     void duplicateUsernameCannotBeRegisteredUnderAnotherUuid() throws Exception {
         AuthDatabase database = new AuthDatabase(temporaryDirectory.resolve("duplicate.sqlite"));
         database.open();
