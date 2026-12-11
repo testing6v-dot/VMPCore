@@ -5,6 +5,14 @@
 passwords:
   minimum-length: 12
   maximum-length: 64
+  # Exact values are compared case-insensitively; add server-specific weak choices here.
+  blocked:
+    - "123456789012"
+    - "123456789123"
+    - "password123456"
+    - "qwertyuiop12"
+    - "adminadmin12"
+    - "minecraft123"
   argon2id:
     memory-kib: 19456
     iterations: 2
