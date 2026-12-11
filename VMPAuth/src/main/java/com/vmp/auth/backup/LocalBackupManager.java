@@ -55,6 +55,7 @@ public final class LocalBackupManager {
     public void prepare(Path liveDatabase) throws IOException {
         Files.createDirectories(dataFolder);
         Files.createDirectories(backupFolder);
+        cleanupCrashArtifacts();
 
         if (Files.exists(keyFile)) {
             key = Files.readAllBytes(keyFile);
@@ -131,32 +132,50 @@ public final class LocalBackupManager {
             return false;
         }
 
-        Path snapshot = Files.createTempFile(backupFolder, "snapshot-", ".sqlite");
-        Path encryptedTemp = Files.createTempFile(backupFolder, "backup-", ".tmp");
-        Path verification = Files.createTempFile(backupFolder, "verify-", ".sqlite");
+        Path snapshot = null;
+        Path encryptedTemp = null;
+        Path verification = null;
+        byte[] plain = null;
+        byte[] encrypted = null;
+        byte[] verifiedPlain = null;
         try {
+            snapshot = Files.createTempFile(backupFolder, "snapshot-", ".sqlite");
+            encryptedTemp = Files.createTempFile(backupFolder, "backup-", ".tmp");
+            verification = Files.createTempFile(backupFolder, "verify-", ".sqlite");
+            restrictPermissions(snapshot);
+            restrictPermissions(encryptedTemp);
+            restrictPermissions(verification);
+
             database.snapshotTo(snapshot);
-            byte[] plain = Files.readAllBytes(snapshot);
+            plain = Files.readAllBytes(snapshot);
+
             byte[] iv = new byte[IV_BYTES];
             random.nextBytes(iv);
 
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"),
                     new GCMParameterSpec(GCM_TAG_BITS, iv));
-            byte[] encrypted = cipher.doFinal(plain);
+            cipher.updateAAD(MAGIC);
+            encrypted = cipher.doFinal(plain);
 
             ByteBuffer output = ByteBuffer.allocate(MAGIC.length + IV_BYTES + encrypted.length);
             output.put(MAGIC).put(iv).put(encrypted);
             Files.write(encryptedTemp, output.array());
 
             // Authenticate and validate the encrypted file before publishing it.
-            byte[] verifiedPlain = decrypt(Files.readAllBytes(encryptedTemp));
+            byte[] writtenBackup = Files.readAllBytes(encryptedTemp);
+            try {
+                verifiedPlain = decrypt(writtenBackup);
+            } finally {
+                java.util.Arrays.fill(writtenBackup, (byte) 0);
+            }
             Files.write(verification, verifiedPlain);
             if (!AuthDatabase.integrityCheck(verification)) {
                 throw new IOException("New VMPAuth backup failed SQLite integrity_check.");
             }
 
-            Path destination = backupFolder.resolve("vmpauth-" + FILE_TIME.format(Instant.now()) + ".vmpabk");
+            Path destination = backupFolder.resolve(
+                    "vmpauth-" + FILE_TIME.format(Instant.now()) + "-" + java.util.UUID.randomUUID() + ".vmpabk");
             try {
                 Files.move(encryptedTemp, destination, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException ignored) {
@@ -167,9 +186,24 @@ public final class LocalBackupManager {
             logger.info("Created and verified local encrypted VMPAuth backup: " + destination.getFileName());
             return true;
         } finally {
-            deleteIfExists(snapshot);
-            deleteIfExists(encryptedTemp);
-            deleteIfExists(verification);
+            if (plain != null) {
+                java.util.Arrays.fill(plain, (byte) 0);
+            }
+            if (encrypted != null) {
+                java.util.Arrays.fill(encrypted, (byte) 0);
+            }
+            if (verifiedPlain != null) {
+                java.util.Arrays.fill(verifiedPlain, (byte) 0);
+            }
+            if (snapshot != null) {
+                deleteIfExists(snapshot);
+            }
+            if (encryptedTemp != null) {
+                deleteIfExists(encryptedTemp);
+            }
+            if (verification != null) {
+                deleteIfExists(verification);
+            }
             backupRunning.set(false);
         }
     }
@@ -198,6 +232,7 @@ public final class LocalBackupManager {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"),
                 new GCMParameterSpec(GCM_TAG_BITS, iv));
+        cipher.updateAAD(MAGIC);
         return cipher.doFinal(ciphertext);
     }
 
@@ -213,6 +248,26 @@ public final class LocalBackupManager {
             return stream.filter(LocalBackupManager::isBackupFile)
                     .sorted(Comparator.comparingLong(LocalBackupManager::lastModified).reversed())
                     .toList();
+        }
+    }
+
+    private void cleanupCrashArtifacts() throws IOException {
+        try (Stream<Path> stream = Files.list(backupFolder)) {
+            for (Path path : stream.filter(file -> {
+                String name = file.getFileName().toString();
+                return name.startsWith("snapshot-")
+                        || name.startsWith("backup-") && name.endsWith(".tmp")
+                        || name.startsWith("verify-");
+            }).toList()) {
+                Files.deleteIfExists(path);
+            }
+        }
+        try (Stream<Path> stream = Files.list(dataFolder)) {
+            for (Path path : stream.filter(file ->
+                    file.getFileName().toString().startsWith("vmpauth-restore-")
+                            && file.getFileName().toString().endsWith(".sqlite")).toList()) {
+                Files.deleteIfExists(path);
+            }
         }
     }
 
