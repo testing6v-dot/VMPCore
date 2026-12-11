@@ -162,13 +162,7 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
             return true;
         }
 
-        try {
-            boolean registered = database.find(player.getUniqueId()) != null;
-            authUi.openMain(player, registered);
-        } catch (SQLException exception) {
-            player.kickPlayer("تعذر الوصول لبيانات حسابك. حاول لاحقًا.");
-            getLogger().severe("Could not open the VMPAuth menu: " + exception.getMessage());
-        }
+        authManager.openMainMenu(player);
         return true;
     }
 
