@@ -118,7 +118,7 @@ public final class AuthUi {
                 .button1("أوافق")
                 .button2("لا أوافق")
                 .validResultHandler(response -> {
-                    boolean accepted = response.next();
+                    boolean accepted = response.clickedFirst();
                     if (accepted) {
                         authManager.acceptLaws(uuid);
                     } else {
@@ -173,18 +173,11 @@ public final class AuthUi {
         return true;
     }
 
-    public boolean isOwnMenu(Inventory inventory) {
-        String title = PlainTextComponentSerializer.plainText().serialize(inventory.getViewers().isEmpty()
-                ? Component.empty()
-                : inventory.getViewers().get(0).getOpenInventory().title());
-        return MAIN_TITLE.equals(title) || LAWS_TITLE.equals(title);
-    }
-
     private boolean isBedrock(Player player) {
         try {
             return Bukkit.getPluginManager().isPluginEnabled("floodgate")
                     && FloodgateApi.getInstance().isFloodgatePlayer(player.getUniqueId());
-        } catch (LinkageError | IllegalStateException exception) {
+        } catch (LinkageError | RuntimeException exception) {
             return false;
         }
     }
