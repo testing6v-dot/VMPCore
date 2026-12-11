@@ -71,6 +71,7 @@ public final class AuthDatabase implements AutoCloseable {
                     """);
         }
         restrictPermissions(file, false);
+        restrictSidecarPermissions();
     }
 
     public synchronized Account find(UUID uuid) throws SQLException {
@@ -233,6 +234,7 @@ public final class AuthDatabase implements AutoCloseable {
         requireOpen();
         Files.createDirectories(destination.toAbsolutePath().getParent());
         checkpointAndTruncate();
+        restrictSidecarPermissions();
         Files.copy(file, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         restrictPermissions(destination, false);
     }
@@ -276,6 +278,17 @@ public final class AuthDatabase implements AutoCloseable {
             if (busy != 0 || (logFrames >= 0 && checkpointedFrames < logFrames)) {
                 throw new SQLException("SQLite WAL checkpoint was incomplete; backup snapshot was refused.");
             }
+        }
+    }
+
+    private void restrictSidecarPermissions() throws IOException {
+        Path wal = Path.of(file.toString() + "-wal");
+        Path sharedMemory = Path.of(file.toString() + "-shm");
+        if (Files.exists(wal)) {
+            restrictPermissions(wal, false);
+        }
+        if (Files.exists(sharedMemory)) {
+            restrictPermissions(sharedMemory, false);
         }
     }
 
