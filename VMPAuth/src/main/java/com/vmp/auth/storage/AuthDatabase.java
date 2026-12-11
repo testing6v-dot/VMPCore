@@ -191,6 +191,17 @@ public final class AuthDatabase implements AutoCloseable {
         }
     }
 
+    public synchronized boolean updatePassword(UUID uuid, String passwordHash) throws SQLException {
+        requireOpen();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "UPDATE accounts SET password_hash = ?, failed_attempts = 0, locked_until = 0 " +
+                        "WHERE player_uuid = ?")) {
+            statement.setString(1, passwordHash);
+            statement.setString(2, uuid.toString());
+            return statement.executeUpdate() == 1;
+        }
+    }
+
     public synchronized void recordSuccessfulLogin(UUID uuid, String username) throws SQLException {
         requireOpen();
         try (PreparedStatement statement = connection.prepareStatement(
