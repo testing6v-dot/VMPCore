@@ -1,0 +1,29 @@
+# VMPAuth configuration
+# Account data, password hashes and laws acceptance stay on this server.
+# No remote telemetry or data uploads are implemented.
+
+passwords:
+  minimum-length: 10
+  maximum-length: 64
+  argon2id:
+    memory-kib: 19456
+    iterations: 2
+    parallelism: 1
+
+login:
+  max-failed-attempts: 5
+  lockout-seconds: 300
+
+laws:
+  version: 1
+  title: "قوانين VMP"
+  lines:
+    - "احترم جميع اللاعبين."
+    - "ممنوع الغش أو استغلال الثغرات."
+    - "ممنوع الإساءة أو التخريب."
+    - "اتبع تعليمات الإدارة."
+
+backup:
+  interval-minutes: 10
+  keep-count: 144
+  encrypt-local-backups: true
