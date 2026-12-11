@@ -287,7 +287,7 @@ public final class LocalBackupManager {
         }
     }
 
-    private static void restrictPermissions(Path path) {
+    private void restrictPermissions(Path path) {
         try {
             Files.setPosixFilePermissions(path, EnumSet.of(
                     PosixFilePermission.OWNER_READ,
