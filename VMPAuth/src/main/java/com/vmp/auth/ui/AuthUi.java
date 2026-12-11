@@ -19,6 +19,7 @@ import org.geysermc.floodgate.api.FloodgateApi;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Java players receive an inventory GUI. Bedrock players receive native Floodgate forms.
@@ -28,6 +29,7 @@ public final class AuthUi {
     private static final String LAWS_TITLE = "VMP | Laws";
 
     private final VMPAuthPlugin plugin;
+    private final ConcurrentHashMap<UUID, UUID> lawsSessions = new ConcurrentHashMap<>();
     private AuthManager authManager;
 
     public AuthUi(VMPAuthPlugin plugin) {
@@ -39,6 +41,7 @@ public final class AuthUi {
     }
 
     public void openMain(Player player, boolean registered) {
+        lawsSessions.remove(player.getUniqueId());
         if (isBedrock(player)) {
             openBedrockMain(player, registered);
             return;
@@ -72,6 +75,7 @@ public final class AuthUi {
 
     private void openBedrockMain(Player player, boolean registered) {
         UUID uuid = player.getUniqueId();
+        UUID sessionToken = authManager.sessionToken(uuid);
         CustomForm.Builder builder = CustomForm.builder()
                 .title("VMP • Secure Access")
                 .label("مرحبًا بك في VMP. بيانات الحساب محفوظة محليًا.");
@@ -80,7 +84,7 @@ public final class AuthUi {
             builder.input("كلمة المرور", "اكتب كلمة مرور حسابك", "");
             builder.validResultHandler(response -> {
                 String password = response.next();
-                authManager.submitBedrockLogin(uuid, username, password);
+                authManager.submitBedrockLogin(uuid, sessionToken, username, password);
             });
         } else {
             builder.input("كلمة المرور الجديدة", "من 12 إلى 64 حرفًا", "")
@@ -88,7 +92,7 @@ public final class AuthUi {
             builder.validResultHandler(response -> {
                 String password = response.next();
                 String confirmation = response.next();
-                authManager.submitBedrockRegistration(uuid, username, password, confirmation);
+                authManager.submitBedrockRegistration(uuid, sessionToken, username, password, confirmation);
             });
         }
         builder.closedOrInvalidResultHandler(() -> {
@@ -103,6 +107,12 @@ public final class AuthUi {
     }
 
     public void openLaws(Player player) {
+        UUID uuid = player.getUniqueId();
+        UUID sessionToken = authManager.sessionToken(uuid);
+        if (sessionToken == null) {
+            return;
+        }
+        lawsSessions.put(uuid, sessionToken);
         if (isBedrock(player)) {
             openBedrockLaws(player);
             return;
@@ -125,6 +135,7 @@ public final class AuthUi {
 
     private void openBedrockLaws(Player player) {
         UUID uuid = player.getUniqueId();
+        UUID sessionToken = authManager.sessionToken(uuid);
         String title = plugin.getConfig().getString("laws.title", "قوانين VMP");
         String content = String.join("\n", plugin.getConfig().getStringList("laws.lines"));
         ModalForm.Builder builder = ModalForm.builder()
@@ -135,14 +146,15 @@ public final class AuthUi {
                 .validResultHandler(response -> {
                     boolean accepted = response.clickedFirst();
                     if (accepted) {
-                        authManager.acceptLaws(uuid);
+                        authManager.acceptLaws(uuid, sessionToken);
                     } else {
-                        authManager.rejectLaws(uuid);
+                        authManager.rejectLaws(uuid, sessionToken);
                     }
                 })
                 .closedOrInvalidResultHandler(() -> Bukkit.getScheduler().runTaskLater(plugin, () -> {
                     Player current = Bukkit.getPlayer(uuid);
-                    if (current != null && !authManager.canPlay(uuid)) {
+                    if (current != null && authManager.isCurrentSession(uuid, sessionToken)
+                            && !authManager.canPlay(uuid)) {
                         openBedrockLaws(current);
                     }
                 }, 20L));
@@ -179,10 +191,10 @@ public final class AuthUi {
         } else if (LAWS_TITLE.equals(title)) {
             if (slot == 29) {
                 player.closeInventory();
-                authManager.acceptLaws(player.getUniqueId());
+                authManager.acceptLaws(player.getUniqueId(), lawsSessions.get(player.getUniqueId()));
             } else if (slot == 33) {
                 player.closeInventory();
-                authManager.rejectLaws(player.getUniqueId());
+                authManager.rejectLaws(player.getUniqueId(), lawsSessions.get(player.getUniqueId()));
             }
         }
         return true;
