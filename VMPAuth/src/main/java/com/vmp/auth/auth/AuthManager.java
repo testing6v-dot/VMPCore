@@ -269,6 +269,13 @@ public final class AuthManager {
     /**
      * Called after the Paper chat event is cancelled. VMPAuth never broadcasts or logs this input.
      */
+    public void consumeDialogInput(UUID uuid, UUID sessionToken, String input) {
+        if (!isCurrentSession(uuid, sessionToken) || !pending.containsKey(uuid)) {
+            return;
+        }
+        consumeChatInput(uuid, input);
+    }
+
     public boolean consumeChatInput(UUID uuid, String input) {
         PendingInput current = pending.remove(uuid);
         if (current == null) {
