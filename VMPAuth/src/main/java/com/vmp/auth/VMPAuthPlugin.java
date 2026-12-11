@@ -192,6 +192,66 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
             return true;
         }
 
+        if (args.length >= 1 && args[0].equalsIgnoreCase("import-authme")) {
+            if (sender instanceof Player player) {
+                if (!authManager.canPlay(player.getUniqueId())) {
+                    sender.sendMessage("§cسجّل الدخول أولًا قبل الاستيراد.");
+                    return true;
+                }
+                if (!player.hasPermission("vmpauth.admin")) {
+                    sender.sendMessage("§cليس لديك صلاحية لهذا الأمر.");
+                    return true;
+                }
+            }
+            if (args.length > 2) {
+                sender.sendMessage("§eالاستخدام: /vmpauth import-authme [اسم_ملف_قاعدة_البيانات]");
+                return true;
+            }
+            if (Bukkit.getPluginManager().isPluginEnabled("AuthMe")
+                    || Bukkit.getPluginManager().isPluginEnabled("AuthMeReloaded")) {
+                sender.sendMessage("§cأوقف AuthMe وأعد تشغيل السيرفر قبل الاستيراد. لا تشغّل نظامي مصادقة معًا.");
+                return true;
+            }
+
+            String sourceName = args.length == 2 ? args[1] : "authme.db";
+            if (!sourceName.matches("[A-Za-z0-9_.-]{1,64}\\.db")) {
+                sender.sendMessage("§cاسم الملف غير صالح. استخدم ملف .db داخل plugins/AuthMe فقط.");
+                return true;
+            }
+            Path authMeFolder = getDataFolder().toPath().toAbsolutePath().normalize()
+                    .getParent().resolve("AuthMe").normalize();
+            Path authMeDatabase = authMeFolder.resolve(sourceName).normalize();
+            if (!authMeDatabase.startsWith(authMeFolder)) {
+                sender.sendMessage("§cمسار قاعدة البيانات غير مسموح.");
+                return true;
+            }
+
+            sender.sendMessage("§eبدأ استيراد حسابات AuthMe. لم يتم تعديل ملف AuthMe الأصلي.");
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+                try {
+                    AuthDatabase.AuthMeImportResult result = database.importAuthMeSqlite(authMeDatabase);
+                    if (result.imported() > 0) {
+                        try {
+                            backups.createBackup(database, getConfig().getInt("backup.keep-count", 144));
+                        } catch (Exception backupException) {
+                            getLogger().severe("Post-migration VMPAuth backup failed: "
+                                    + backupException.getMessage());
+                        }
+                    }
+                    Bukkit.getScheduler().runTask(this, () -> sender.sendMessage(
+                            "§aانتهى الاستيراد. تم نقل: " + result.imported()
+                                    + " | تم تخطي: " + result.skipped()
+                                    + " | خوارزميات غير مدعومة: " + result.unsupported()
+                                    + ". الحسابات المستوردة ستتحول إلى Argon2id عند أول دخول ناجح."));
+                } catch (Exception exception) {
+                    getLogger().severe("AuthMe account import failed: " + exception.getMessage());
+                    Bukkit.getScheduler().runTask(this, () -> sender.sendMessage(
+                            "§cفشل استيراد AuthMe. لم يتم حذف أو تعديل قاعدة البيانات الأصلية."));
+                }
+            });
+            return true;
+        }
+
         if (args.length >= 1 && args[0].equalsIgnoreCase("invite")) {
             if (!(sender instanceof Player player)) {
                 sender.sendMessage("§cلأمان كود الدعوة، استخدم الأمر من داخل اللعبة بعد تسجيل الدخول.");
@@ -286,7 +346,7 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
         }
 
         if (!(sender instanceof Player player)) {
-            sender.sendMessage("Usage: /vmpauth | /vmpauth password | /vmpauth logout | /vmpauth recover | /vmpauth invite <player> [hours] | /vmpauth reset <player> [hours] | /vmpauth backup now");
+            sender.sendMessage("Usage: /vmpauth | /vmpauth password | /vmpauth logout | /vmpauth recover | /vmpauth import-authme [file.db] | /vmpauth invite <player> [hours] | /vmpauth reset <player> [hours] | /vmpauth backup now");
             return true;
         }
 
