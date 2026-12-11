@@ -9,7 +9,7 @@ import io.papermc.paper.registry.data.dialog.ActionButton;
 import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.DialogBody;
 import io.papermc.paper.registry.data.dialog.DialogType;
-import io.papermc.paper.registry.data.dialog.action.ClickCallback;
+import net.kyori.adventure.text.event.ClickCallback;
 import io.papermc.paper.registry.data.dialog.action.DialogAction;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import net.kyori.adventure.text.Component;
@@ -151,7 +151,7 @@ public final class AuthUi {
                                                 }
                                                 Bukkit.getScheduler().runTask(plugin, () ->
                                                         authManager.consumeDialogInput(uuid, sessionToken, submitted));
-                                            }, ClickCallback.Options.builder().uses(1).build())
+                                            }, ClickCallback.Options.builder().uses(1).lifetime(java.time.Duration.ofMinutes(2)).build())
                                     ),
                                     ActionButton.create(
                                             Component.text("إلغاء"),
