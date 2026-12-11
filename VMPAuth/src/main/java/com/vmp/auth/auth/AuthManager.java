@@ -790,7 +790,7 @@ public final class AuthManager {
         clearPending(uuid);
     }
 
-    public void shutdown() {
+    public boolean shutdown() {
         pending.values().forEach(PendingInput::clear);
         pending.clear();
         sessions.clear();
@@ -798,12 +798,16 @@ public final class AuthManager {
         authenticated.clear();
         workers.shutdown();
         try {
-            if (!workers.awaitTermination(3, TimeUnit.SECONDS)) {
-                workers.shutdownNow();
+            if (workers.awaitTermination(20, TimeUnit.SECONDS)) {
+                return true;
             }
+            plugin.getLogger().severe("VMPAuth workers did not stop within 20 seconds; requesting interruption.");
+            workers.shutdownNow();
+            return workers.awaitTermination(10, TimeUnit.SECONDS);
         } catch (InterruptedException exception) {
             workers.shutdownNow();
             Thread.currentThread().interrupt();
+            return false;
         }
     }
 }
