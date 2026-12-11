@@ -43,17 +43,29 @@ public final class AuthUi {
             return;
         }
 
-        Inventory inventory = Bukkit.createInventory(null, 27, Component.text(MAIN_TITLE));
+        Inventory inventory = Bukkit.createInventory(null, 45, Component.text(MAIN_TITLE));
+        fillFrame(inventory);
+        inventory.setItem(13, item(Material.SHIELD, "§bVMP SECURITY",
+                "§7نظام حماية حسابات VMP",
+                "§8────────────────",
+                "§7تسجيل إجباري في كل دخول",
+                "§7حماية كلمات المرور بـ Argon2id",
+                "§7نسخ احتياطي محلي مشفّر"));
         if (registered) {
-            inventory.setItem(13, item(Material.ENDER_EYE, "§aتسجيل الدخول",
-                    "§7اضغط لكتابة كلمة مرور حسابك"));
+            inventory.setItem(22, item(Material.ENDER_EYE, "§aتسجيل الدخول",
+                    "§7اضغط لكتابة كلمة مرور حسابك",
+                    "§8حسابك مسجّل بالفعل"));
         } else {
-            inventory.setItem(13, item(Material.WRITABLE_BOOK, "§bإنشاء حساب جديد",
-                    "§7اضغط لتسجيل حساب VMP"));
+            inventory.setItem(22, item(Material.WRITABLE_BOOK, "§bإنشاء حساب جديد",
+                    "§7اضغط لتسجيل حساب VMP",
+                    "§8كلمة مرور من 10 إلى 64 حرفًا"));
         }
-        inventory.setItem(22, item(Material.BOOK, "§eنظام حماية VMP",
-                "§7كلمات المرور محمية بـ Argon2id",
-                "§7بيانات الحساب محفوظة محليًا"));
+        inventory.setItem(31, item(Material.BOOK, "§eالخصوصية",
+                "§7بيانات المصادقة محفوظة محليًا",
+                "§7لا يوجد رفع تلقائي لخدمات خارجية"));
+        inventory.setItem(40, item(Material.LIGHT_BLUE_DYE, "§bVMP AUTH",
+                "§7Secure Account System",
+                "§8Version 0.1.0"));
         player.openInventory(inventory);
     }
 
@@ -94,16 +106,17 @@ public final class AuthUi {
             return;
         }
 
-        Inventory inventory = Bukkit.createInventory(null, 27, Component.text(LAWS_TITLE));
+        Inventory inventory = Bukkit.createInventory(null, 45, Component.text(LAWS_TITLE));
+        fillFrame(inventory);
         List<String> lines = plugin.getConfig().getStringList("laws.lines");
         List<Component> lore = new ArrayList<>();
         for (String line : lines) {
             lore.add(Component.text("§7" + line));
         }
         inventory.setItem(13, item(Material.BOOK, "§eقوانين VMP", lore));
-        inventory.setItem(11, item(Material.LIME_WOOL, "§aأوافق على القوانين",
+        inventory.setItem(29, item(Material.LIME_WOOL, "§aأوافق على القوانين",
                 "§7اضغط لتأكيد الموافقة"));
-        inventory.setItem(15, item(Material.RED_WOOL, "§cلا أوافق",
+        inventory.setItem(33, item(Material.RED_WOOL, "§cلا أوافق",
                 "§7سيتم إخراجك من السيرفر"));
         player.openInventory(inventory);
     }
@@ -146,7 +159,7 @@ public final class AuthUi {
 
         int slot = event.getRawSlot();
         if (MAIN_TITLE.equals(title)) {
-            if (slot == 13) {
+            if (slot == 22) {
                 if (authManager == null) {
                     return true;
                 }
@@ -162,15 +175,27 @@ public final class AuthUi {
                 }
             }
         } else if (LAWS_TITLE.equals(title)) {
-            if (slot == 11) {
+            if (slot == 29) {
                 player.closeInventory();
                 authManager.acceptLaws(player.getUniqueId());
-            } else if (slot == 15) {
+            } else if (slot == 33) {
                 player.closeInventory();
                 authManager.rejectLaws(player.getUniqueId());
             }
         }
         return true;
+    }
+
+
+    private void fillFrame(Inventory inventory) {
+        ItemStack pane = item(Material.BLACK_STAINED_GLASS_PANE, " ");
+        for (int slot = 0; slot < inventory.getSize(); slot++) {
+            int row = slot / 9;
+            int column = slot % 9;
+            if (row == 0 || row == 4 || column == 0 || column == 8) {
+                inventory.setItem(slot, pane.clone());
+            }
+        }
     }
 
     private boolean isBedrock(Player player) {
