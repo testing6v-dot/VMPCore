@@ -23,6 +23,14 @@ class PasswordHasherTest {
     }
 
     @Test
+    void verifiesAuthMeSha256LegacyHashFormat() {
+        String legacyHash = "$SHA$11aa0706173d7272$dbba96681c2ae4e0bfdf226d70fbbc5e4ee3d8071faa613bc533fe8a64817d10";
+        assertTrue(PasswordHasher.verifyAuthMeSha256("password".toCharArray(), legacyHash));
+        assertFalse(PasswordHasher.verifyAuthMeSha256("wrong-password".toCharArray(), legacyHash));
+        assertFalse(PasswordHasher.verifyAuthMeSha256("password".toCharArray(), "$SHA$invalid$hash"));
+    }
+
+    @Test
     void refusesUnsafeArgon2Parameters() {
         char[] password = "VMP-strong-passphrase-2026".toCharArray();
         try {
