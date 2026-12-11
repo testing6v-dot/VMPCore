@@ -131,7 +131,8 @@ public final class AuthListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onDamageByPlayer(EntityDamageByEntityEvent event) {
-        if (event.getDamager() instanceof Player player && !authManager.canPlay(player.getUniqueId())) {
+        if ((event.getDamager() instanceof Player damager && !authManager.canPlay(damager.getUniqueId()))
+                || (event.getEntity() instanceof Player target && !authManager.canPlay(target.getUniqueId()))) {
             event.setCancelled(true);
         }
     }
