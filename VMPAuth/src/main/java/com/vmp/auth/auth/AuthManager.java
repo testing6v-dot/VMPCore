@@ -52,10 +52,12 @@ public final class AuthManager {
     private final ThreadPoolExecutor workers;
     private final ConcurrentHashMap<UUID, PendingInput> pending = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> authenticated = ConcurrentHashMap.newKeySet();
+    private final Object[] accountLocks = new Object[64];
 
     public AuthManager(VMPAuthPlugin plugin, AuthDatabase database, LocalBackupManager backups, AuthUi ui) {
         this.plugin = plugin;
         this.database = database;
+        Arrays.setAll(accountLocks, ignored -> new Object());
         this.backups = backups;
         this.ui = ui;
         this.workers = new ThreadPoolExecutor(
@@ -378,7 +380,12 @@ public final class AuthManager {
 
     private boolean submitWork(UUID uuid, Runnable task) {
         try {
-            workers.execute(task);
+            workers.execute(() -> {
+                Object accountLock = accountLocks[Math.floorMod(uuid.hashCode(), accountLocks.length)];
+                synchronized (accountLock) {
+                    task.run();
+                }
+            });
             return true;
         } catch (RejectedExecutionException exception) {
             plugin.getLogger().warning("VMPAuth worker queue is full; request safely rejected.");
