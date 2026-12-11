@@ -3,6 +3,8 @@ package com.vmp.auth.storage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.EnumSet;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -38,10 +40,12 @@ public final class AuthDatabase implements AutoCloseable {
 
     public synchronized void open() throws SQLException, IOException {
         Files.createDirectories(file.getParent());
+        restrictPermissions(file.getParent(), true);
         connection = DriverManager.getConnection("jdbc:sqlite:" + file);
         try (Statement statement = connection.createStatement()) {
             statement.execute("PRAGMA busy_timeout=5000");
             statement.execute("PRAGMA journal_mode=WAL");
+            statement.execute("PRAGMA synchronous=FULL");
             statement.execute("PRAGMA foreign_keys=ON");
             statement.execute("PRAGMA secure_delete=ON");
             statement.execute("""
@@ -66,6 +70,7 @@ public final class AuthDatabase implements AutoCloseable {
                     )
                     """);
         }
+        restrictPermissions(file, false);
     }
 
     public synchronized Account find(UUID uuid) throws SQLException {
@@ -78,19 +83,6 @@ public final class AuthDatabase implements AutoCloseable {
             try (ResultSet result = statement.executeQuery()) {
                 return result.next() ? readAccount(result) : null;
             }
-        }
-    }
-
-    public synchronized boolean createAccount(UUID uuid, String username, String passwordHash) throws SQLException {
-        requireOpen();
-        long now = System.currentTimeMillis();
-        try (PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO accounts(player_uuid, username, password_hash, registered_at) VALUES(?,?,?,?)")) {
-            statement.setString(1, uuid.toString());
-            statement.setString(2, username);
-            statement.setString(3, passwordHash);
-            statement.setLong(4, now);
-            return statement.executeUpdate() == 1;
         }
     }
 
@@ -107,6 +99,11 @@ public final class AuthDatabase implements AutoCloseable {
     public synchronized boolean createInvite(String username, String codeHash, long expiresAt)
             throws SQLException {
         requireOpen();
+        try (PreparedStatement cleanup = connection.prepareStatement(
+                "DELETE FROM registration_invites WHERE expires_at <= ?")) {
+            cleanup.setLong(1, System.currentTimeMillis());
+            cleanup.executeUpdate();
+        }
         try (PreparedStatement statement = connection.prepareStatement(
                 "INSERT OR REPLACE INTO registration_invites(username, code_hash, expires_at) VALUES(?,?,?)")) {
             statement.setString(1, username);
@@ -224,13 +221,9 @@ public final class AuthDatabase implements AutoCloseable {
     public synchronized void snapshotTo(Path destination) throws SQLException, IOException {
         requireOpen();
         Files.createDirectories(destination.toAbsolutePath().getParent());
-        try (Statement statement = connection.createStatement();
-             ResultSet ignored = statement.executeQuery("PRAGMA wal_checkpoint(TRUNCATE)")) {
-            while (ignored.next()) {
-                // Drain the pragma result before copying the main database file.
-            }
-        }
+        checkpointAndTruncate();
         Files.copy(file, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        restrictPermissions(destination, false);
     }
 
     public static boolean integrityCheck(Path databaseFile) {
@@ -260,6 +253,33 @@ public final class AuthDatabase implements AutoCloseable {
         );
     }
 
+    private void checkpointAndTruncate() throws SQLException {
+        try (Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery("PRAGMA wal_checkpoint(TRUNCATE)")) {
+            if (!result.next()) {
+                throw new SQLException("SQLite WAL checkpoint did not return a status row.");
+            }
+            int busy = result.getInt(1);
+            int logFrames = result.getInt(2);
+            int checkpointedFrames = result.getInt(3);
+            if (busy != 0 || (logFrames >= 0 && checkpointedFrames < logFrames)) {
+                throw new SQLException("SQLite WAL checkpoint was incomplete; backup snapshot was refused.");
+            }
+        }
+    }
+
+    private static void restrictPermissions(Path path, boolean directory) throws IOException {
+        try {
+            EnumSet<PosixFilePermission> permissions = directory
+                    ? EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
+                            PosixFilePermission.OWNER_EXECUTE)
+                    : EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
+            Files.setPosixFilePermissions(path, permissions);
+        } catch (UnsupportedOperationException ignored) {
+            // Non-POSIX filesystems use their host ACL and account permissions.
+        }
+    }
+
     private void requireOpen() throws SQLException {
         if (connection == null || connection.isClosed()) {
             throw new SQLException("VMPAuth database is not open");
@@ -269,10 +289,20 @@ public final class AuthDatabase implements AutoCloseable {
     @Override
     public synchronized void close() throws SQLException {
         if (connection != null && !connection.isClosed()) {
-            try (Statement statement = connection.createStatement()) {
-                statement.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+            SQLException checkpointFailure = null;
+            try {
+                checkpointAndTruncate();
+            } catch (SQLException exception) {
+                checkpointFailure = exception;
             }
-            connection.close();
+            try {
+                connection.close();
+            } finally {
+                connection = null;
+            }
+            if (checkpointFailure != null) {
+                throw checkpointFailure;
+            }
         }
     }
 }
