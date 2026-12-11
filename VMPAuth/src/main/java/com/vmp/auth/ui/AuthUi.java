@@ -63,6 +63,9 @@ public final class AuthUi {
             inventory.setItem(22, item(Material.ENDER_EYE, "§aتسجيل الدخول",
                     "§7اضغط لكتابة كلمة مرور حسابك",
                     "§8حسابك مسجّل بالفعل"));
+            inventory.setItem(30, item(Material.RECOVERY_COMPASS, "§eاستعادة الحساب",
+                    "§7استخدم كود استعادة من الإدارة",
+                    "§8الأكواد مؤقتة وتُستخدم مرة واحدة"));
         } else {
             inventory.setItem(22, item(Material.WRITABLE_BOOK, "§bإنشاء حساب جديد",
                     "§7اضغط لتسجيل حساب VMP",
@@ -185,6 +188,10 @@ public final class AuthUi {
                     return true;
                 }
                 authManager.selectMainAction(player);
+            } else if (slot == 30) {
+                if (authManager != null) {
+                    authManager.beginPasswordRecovery(player);
+                }
             }
         } else if (LAWS_TITLE.equals(title)) {
             if (slot == 29) {
