@@ -109,7 +109,7 @@ public final class LocalBackupManager {
                 deleteIfExists(Path.of(databaseFile + "-shm"));
                 logger.warning("Restored VMPAuth from local backup " + backup.getFileName());
                 return;
-            } catch (GeneralSecurityException | RuntimeException exception) {
+            } catch (GeneralSecurityException | RuntimeException | IOException exception) {
                 logger.warning("Skipping unreadable VMPAuth backup " + backup.getFileName());
             } finally {
                 deleteIfExists(candidate);
