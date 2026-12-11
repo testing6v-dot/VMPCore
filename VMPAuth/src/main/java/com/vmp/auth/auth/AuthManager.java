@@ -135,7 +135,7 @@ public final class AuthManager {
                 char[] first = input.toCharArray();
                 if (!validPassword(first)) {
                     Arrays.fill(first, '\0');
-                    promptAgain(uuid, false, "كلمة المرور لازم تكون من 10 إلى 64 حرف.");
+                    promptAgain(uuid, false, "كلمة المرور لازم تكون من 12 إلى 64 حرف.");
                     return true;
                 }
                 pending.put(uuid, new PendingInput(InputStep.REGISTER_CONFIRM, first));
