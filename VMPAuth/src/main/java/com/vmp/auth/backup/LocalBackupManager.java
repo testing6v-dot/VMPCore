@@ -81,11 +81,15 @@ public final class LocalBackupManager {
      * authenticates and passes SQLite integrity_check. Never replaces a healthy DB.
      */
     public void recoverIfCorrupt(Path databaseFile) throws IOException {
-        if (!Files.exists(databaseFile) || AuthDatabase.integrityCheck(databaseFile)) {
+        boolean databaseExists = Files.exists(databaseFile);
+        if (databaseExists && AuthDatabase.integrityCheck(databaseFile)) {
             return;
         }
+        if (!databaseExists && !hasBackupFiles()) {
+            return; // First startup: there is no database or backup yet.
+        }
 
-        logger.severe("VMPAuth database integrity check failed. Searching local encrypted backups.");
+        logger.severe("VMPAuth database is missing or failed integrity_check. Searching local encrypted backups.");
         for (Path backup : listBackupsNewestFirst()) {
             Path candidate = Files.createTempFile(dataFolder, "vmpauth-restore-", ".sqlite");
             try {
