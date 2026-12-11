@@ -706,23 +706,41 @@ public final class AuthManager {
                     if (account.lockedUntil() > now) {
                         long seconds = Math.max(1, (account.lockedUntil() - now + 999) / 1000);
                         resultMessage = "محاولات كثيرة. جرّب بعد " + seconds + " ثانية.";
-                    } else if (!PasswordHasher.verify(password, account.passwordHash())) {
-                        int attempts = account.lockedUntil() > 0
-                                ? 1 : Math.min(Integer.MAX_VALUE, account.failedAttempts() + 1);
-                        int maximum = Math.max(1,
-                                Math.min(20, plugin.getConfig().getInt("login.max-failed-attempts", 5)));
-                        long lockoutSeconds = Math.max(30L,
-                                Math.min(3600L, plugin.getConfig().getLong("login.lockout-seconds", 300L)));
-                        long lockUntil = attempts >= maximum
-                                ? now + lockoutSeconds * 1000L
-                                : 0L;
-                        database.recordFailedLogin(uuid, attempts, lockUntil);
-                        resultMessage = "كلمة المرور غير صحيحة.";
                     } else {
-                        database.recordSuccessfulLogin(uuid, username);
-                        requireLaws = account.acceptedLawsVersion()
-                                < plugin.getConfig().getInt("laws.version", 1);
-                        success = true;
+                        boolean authMeLegacy = account.passwordHash().startsWith("authme-sha256$");
+                        boolean passwordMatches = authMeLegacy
+                                ? PasswordHasher.verifyAuthMeSha256(password,
+                                        account.passwordHash().substring("authme-sha256$".length()))
+                                : PasswordHasher.verify(password, account.passwordHash());
+
+                        if (!passwordMatches) {
+                            int attempts = account.lockedUntil() > 0
+                                    ? 1 : Math.min(Integer.MAX_VALUE, account.failedAttempts() + 1);
+                            int maximum = Math.max(1,
+                                    Math.min(20, plugin.getConfig().getInt("login.max-failed-attempts", 5)));
+                            long lockoutSeconds = Math.max(30L,
+                                    Math.min(3600L, plugin.getConfig().getLong("login.lockout-seconds", 300L)));
+                            long lockUntil = attempts >= maximum
+                                    ? now + lockoutSeconds * 1000L
+                                    : 0L;
+                            database.recordFailedLogin(uuid, attempts, lockUntil);
+                            resultMessage = "كلمة المرور غير صحيحة.";
+                        } else {
+                            if (authMeLegacy) {
+                                int memory = plugin.getConfig().getInt("passwords.argon2id.memory-kib", 19456);
+                                int iterations = plugin.getConfig().getInt("passwords.argon2id.iterations", 2);
+                                int parallelism = plugin.getConfig().getInt("passwords.argon2id.parallelism", 1);
+                                String upgradedHash = PasswordHasher.hash(password, memory, iterations, parallelism);
+                                if (!database.updatePassword(uuid, upgradedHash)) {
+                                    throw new SQLException("Legacy account password hash could not be upgraded.");
+                                }
+                                requestBackup();
+                            }
+                            database.recordSuccessfulLogin(uuid, username);
+                            requireLaws = account.acceptedLawsVersion()
+                                    < plugin.getConfig().getInt("laws.version", 1);
+                            success = true;
+                        }
                     }
                 }
             } catch (Exception exception) {
