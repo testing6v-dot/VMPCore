@@ -23,6 +23,10 @@ public final class PasswordHasher {
     }
 
     public static String hash(char[] password, int memoryKiB, int iterations, int parallelism) {
+        if (memoryKiB < 19456 || memoryKiB > 65536 || iterations < 2 || iterations > 5
+                || parallelism != 1) {
+            throw new IllegalArgumentException("VMPAuth Argon2id parameters are outside the permitted safety limits.");
+        }
         byte[] salt = new byte[SALT_BYTES];
         RANDOM.nextBytes(salt);
         byte[] hash = derive(password, salt, memoryKiB, iterations, parallelism);
@@ -56,9 +60,9 @@ public final class PasswordHasher {
             byte[] salt = Base64.getDecoder().decode(parts[3]);
             byte[] expected = Base64.getDecoder().decode(parts[4]);
             if (salt.length < 16 || expected.length != HASH_BYTES
-                    || memoryKiB < 8192 || memoryKiB > 262144
-                    || iterations < 1 || iterations > 10
-                    || parallelism < 1 || parallelism > 4) {
+                    || memoryKiB < 8192 || memoryKiB > 65536
+                    || iterations < 1 || iterations > 5
+                    || parallelism != 1) {
                 return false;
             }
 
