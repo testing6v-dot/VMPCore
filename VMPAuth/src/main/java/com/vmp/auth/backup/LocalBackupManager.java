@@ -99,13 +99,15 @@ public final class LocalBackupManager {
                     continue;
                 }
 
-                Path damaged = dataFolder.resolve("accounts.corrupt-" + System.currentTimeMillis() + ".sqlite");
-                Files.move(databaseFile, damaged, StandardCopyOption.REPLACE_EXISTING);
+                if (Files.exists(databaseFile)) {
+                    Path damaged = dataFolder.resolve("accounts.corrupt-" + System.currentTimeMillis() + ".sqlite");
+                    Files.move(databaseFile, damaged, StandardCopyOption.REPLACE_EXISTING);
+                    logger.warning("The damaged database was retained as " + damaged.getFileName());
+                }
                 Files.move(candidate, databaseFile, StandardCopyOption.REPLACE_EXISTING);
                 deleteIfExists(Path.of(databaseFile + "-wal"));
                 deleteIfExists(Path.of(databaseFile + "-shm"));
-                logger.warning("Restored VMPAuth from local backup " + backup.getFileName()
-                        + ". The damaged database was retained as " + damaged.getFileName());
+                logger.warning("Restored VMPAuth from local backup " + backup.getFileName());
                 return;
             } catch (GeneralSecurityException | RuntimeException exception) {
                 logger.warning("Skipping unreadable VMPAuth backup " + backup.getFileName());
