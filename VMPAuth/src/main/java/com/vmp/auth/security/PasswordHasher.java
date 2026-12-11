@@ -29,18 +29,22 @@ public final class PasswordHasher {
         }
         byte[] salt = new byte[SALT_BYTES];
         RANDOM.nextBytes(salt);
-        byte[] hash = derive(password, salt, memoryKiB, iterations, parallelism);
+        byte[] hash = null;
         try {
+            hash = derive(password, salt, memoryKiB, iterations, parallelism);
             return "argon2id$v=19$m=" + memoryKiB + ",t=" + iterations + ",p=" + parallelism
                     + "$" + Base64.getEncoder().withoutPadding().encodeToString(salt)
                     + "$" + Base64.getEncoder().withoutPadding().encodeToString(hash);
         } finally {
-            java.util.Arrays.fill(hash, (byte) 0);
+            java.util.Arrays.fill(salt, (byte) 0);
+            if (hash != null) {
+                java.util.Arrays.fill(hash, (byte) 0);
+            }
         }
     }
 
     public static boolean verify(char[] password, String encoded) {
-        if (encoded == null) {
+        if (encoded == null || encoded.length() > 512) {
             return false;
         }
         String[] parts = encoded.split("\\$");
@@ -59,10 +63,12 @@ public final class PasswordHasher {
             int parallelism = Integer.parseInt(matcher.group(3));
             byte[] salt = Base64.getDecoder().decode(parts[3]);
             byte[] expected = Base64.getDecoder().decode(parts[4]);
-            if (salt.length < 16 || expected.length != HASH_BYTES
+            if (salt.length < 16 || salt.length > 64 || expected.length != HASH_BYTES
                     || memoryKiB < 8192 || memoryKiB > 65536
                     || iterations < 1 || iterations > 5
                     || parallelism != 1) {
+                java.util.Arrays.fill(salt, (byte) 0);
+                java.util.Arrays.fill(expected, (byte) 0);
                 return false;
             }
 
@@ -72,6 +78,7 @@ public final class PasswordHasher {
             } finally {
                 java.util.Arrays.fill(actual, (byte) 0);
                 java.util.Arrays.fill(expected, (byte) 0);
+                java.util.Arrays.fill(salt, (byte) 0);
             }
         } catch (IllegalArgumentException ex) {
             return false;
@@ -88,10 +95,16 @@ public final class PasswordHasher {
                 .build();
 
         Argon2BytesGenerator generator = new Argon2BytesGenerator();
-        generator.init(parameters);
         byte[] result = new byte[HASH_BYTES];
-        generator.generateBytes(password, result);
-        parameters.clear();
-        return result;
+        try {
+            generator.init(parameters);
+            generator.generateBytes(password, result);
+            return result;
+        } catch (RuntimeException exception) {
+            java.util.Arrays.fill(result, (byte) 0);
+            throw exception;
+        } finally {
+            parameters.clear();
+        }
     }
 }
