@@ -14,8 +14,9 @@ import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -48,7 +49,7 @@ public final class AuthManager {
     private final AuthDatabase database;
     private final LocalBackupManager backups;
     private final AuthUi ui;
-    private final ExecutorService workers;
+    private final ThreadPoolExecutor workers;
     private final ConcurrentHashMap<UUID, PendingInput> pending = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> authenticated = ConcurrentHashMap.newKeySet();
 
@@ -57,18 +58,23 @@ public final class AuthManager {
         this.database = database;
         this.backups = backups;
         this.ui = ui;
-        this.workers = Executors.newFixedThreadPool(2, runnable -> {
-            Thread thread = new Thread(runnable, "VMPAuth-Worker");
-            thread.setDaemon(true);
-            return thread;
-        });
+        this.workers = new ThreadPoolExecutor(
+                2, 2, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(32),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "VMPAuth-Worker");
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                new ThreadPoolExecutor.AbortPolicy()
+        );
     }
 
     public void onJoin(Player player) {
         UUID uuid = player.getUniqueId();
         authenticated.remove(uuid);
         clearPending(uuid);
-        workers.execute(() -> {
+        if (!submitWork(uuid, () -> {
             boolean registered;
             try {
                 registered = database.find(uuid) != null;
@@ -84,7 +90,9 @@ public final class AuthManager {
                     ui.openMain(current, registered);
                 }
             });
-        });
+        })) {
+            kickForStorageFailure(uuid);
+        }
     }
 
     public boolean canPlay(UUID uuid) {
@@ -183,7 +191,7 @@ public final class AuthManager {
             return;
         }
         String username = player.getName();
-        workers.execute(() -> {
+        if (!submitWork(uuid, () -> {
             boolean created = false;
             try {
                 if (database.find(uuid) == null) {
@@ -208,7 +216,9 @@ public final class AuthManager {
                 tell(uuid, "الحساب موجود بالفعل أو تعذر إنشاءه. جرّب تسجيل الدخول أو تواصل مع الإدارة.");
                 reopen(uuid);
             }
-        });
+        })) {
+            Arrays.fill(password, '\0');
+        }
     }
 
     private void completeLogin(UUID uuid, String rawPassword) {
@@ -216,7 +226,7 @@ public final class AuthManager {
     }
 
     private void completeLogin(UUID uuid, char[] password) {
-        workers.execute(() -> {
+        if (!submitWork(uuid, () -> {
             boolean success = false;
             boolean registered = false;
             String resultMessage = null;
@@ -226,6 +236,8 @@ public final class AuthManager {
                 registered = account != null;
                 if (account == null) {
                     resultMessage = "الحساب غير مسجل. افتح القائمة واختار إنشاء حساب.";
+                } else if (password.length > plugin.getConfig().getInt("passwords.maximum-length", 64)) {
+                    resultMessage = "كلمة المرور غير صحيحة.";
                 } else {
                     long now = System.currentTimeMillis();
                     if (account.lockedUntil() > now) {
@@ -266,11 +278,13 @@ public final class AuthManager {
             } else {
                 markAuthenticated(uuid);
             }
-        });
+        })) {
+            Arrays.fill(password, '\0');
+        }
     }
 
     public void acceptLaws(UUID uuid) {
-        workers.execute(() -> {
+        if (!submitWork(uuid, () -> {
             try {
                 database.acceptLaws(uuid, plugin.getConfig().getInt("laws.version", 1));
                 requestBackup();
@@ -279,7 +293,9 @@ public final class AuthManager {
                 plugin.getLogger().severe("Could not save laws acceptance. Player remains locked.");
                 tell(uuid, "تعذر حفظ موافقتك. لم يتم فتح اللعب.");
             }
-        });
+        })) {
+            tell(uuid, "نظام الدخول مشغول. حاول مرة أخرى بعد لحظات.");
+        }
     }
 
     public void rejectLaws(UUID uuid) {
@@ -357,6 +373,18 @@ public final class AuthManager {
                 plugin.getLogger().severe("VMPAuth local backup failed: " + exception.getMessage());
             }
         });
+    }
+
+
+    private boolean submitWork(UUID uuid, Runnable task) {
+        try {
+            workers.execute(task);
+            return true;
+        } catch (RejectedExecutionException exception) {
+            plugin.getLogger().warning("VMPAuth worker queue is full; request safely rejected.");
+            tell(uuid, "نظام الدخول مشغول حاليًا. حاول مرة أخرى بعد لحظات.");
+            return false;
+        }
     }
 
     private void clearPending(UUID uuid) {
