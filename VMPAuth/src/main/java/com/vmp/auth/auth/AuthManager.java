@@ -32,10 +32,12 @@ public final class AuthManager {
     private static final class PendingInput {
         private final InputStep step;
         private final char[] firstPassword;
+        private final String username;
 
-        private PendingInput(InputStep step, char[] firstPassword) {
+        private PendingInput(InputStep step, char[] firstPassword, String username) {
             this.step = step;
             this.firstPassword = firstPassword;
+            this.username = username;
         }
 
         private void clear() {
@@ -106,12 +108,12 @@ public final class AuthManager {
     }
 
     public void beginRegister(Player player) {
-        pending.put(player.getUniqueId(), new PendingInput(InputStep.REGISTER_PASSWORD, null));
+        pending.put(player.getUniqueId(), new PendingInput(InputStep.REGISTER_PASSWORD, null, player.getName()));
         ui.promptChat(player, "اكتب كلمة مرور جديدة في الشات. رسالتك هتتمنع من الظهور للآخرين.");
     }
 
     public void beginLogin(Player player) {
-        pending.put(player.getUniqueId(), new PendingInput(InputStep.LOGIN_PASSWORD, null));
+        pending.put(player.getUniqueId(), new PendingInput(InputStep.LOGIN_PASSWORD, null, player.getName()));
         ui.promptChat(player, "اكتب كلمة مرور حسابك في الشات. رسالتك هتتمنع من الظهور للآخرين.");
     }
 
@@ -138,7 +140,7 @@ public final class AuthManager {
                     promptAgain(uuid, false, "كلمة المرور لازم تكون من 12 إلى 64 حرف.");
                     return true;
                 }
-                pending.put(uuid, new PendingInput(InputStep.REGISTER_CONFIRM, first));
+                pending.put(uuid, new PendingInput(InputStep.REGISTER_CONFIRM, first, current.username));
                 tell(uuid, "أكد كلمة المرور الجديدة بكتابتها مرة تانية في الشات.");
             }
             case REGISTER_CONFIRM -> {
@@ -154,15 +156,15 @@ public final class AuthManager {
                 }
                 current.clear();
                 Arrays.fill(confirm, '\0');
-                completeRegistration(uuid, input);
+                completeRegistration(uuid, input, current.username);
             }
-            case LOGIN_PASSWORD -> completeLogin(uuid, input);
+            case LOGIN_PASSWORD -> completeLogin(uuid, input, current.username);
         }
         current.clear();
         return true;
     }
 
-    public void submitBedrockRegistration(UUID uuid, String password, String confirmation) {
+    public void submitBedrockRegistration(UUID uuid, String username, String password, String confirmation) {
         int maximum = plugin.getConfig().getInt("passwords.maximum-length", 64);
         if (password.length() > maximum || confirmation.length() > maximum) {
             tell(uuid, "الحد الأقصى لطول كلمة المرور 64 حرفًا.");
@@ -181,11 +183,11 @@ public final class AuthManager {
             reopen(uuid);
             return;
         }
-        completeRegistration(uuid, first);
+        completeRegistration(uuid, first, username);
     }
 
-    public void submitBedrockLogin(UUID uuid, String password) {
-        completeLogin(uuid, password);
+    public void submitBedrockLogin(UUID uuid, String username, String password) {
+        completeLogin(uuid, password, username);
     }
 
     private boolean validPassword(char[] password) {
@@ -194,17 +196,11 @@ public final class AuthManager {
         return password.length >= minimum && password.length <= maximum;
     }
 
-    private void completeRegistration(UUID uuid, String rawPassword) {
-        completeRegistration(uuid, rawPassword.toCharArray());
+    private void completeRegistration(UUID uuid, String rawPassword, String username) {
+        completeRegistration(uuid, rawPassword.toCharArray(), username);
     }
 
-    private void completeRegistration(UUID uuid, char[] password) {
-        Player player = Bukkit.getPlayer(uuid);
-        if (player == null) {
-            Arrays.fill(password, '\0');
-            return;
-        }
-        String username = player.getName();
+    private void completeRegistration(UUID uuid, char[] password, String username) {
         if (!submitWork(uuid, () -> {
             boolean created = false;
             try {
@@ -235,16 +231,16 @@ public final class AuthManager {
         }
     }
 
-    private void completeLogin(UUID uuid, String rawPassword) {
+    private void completeLogin(UUID uuid, String rawPassword, String username) {
         if (rawPassword.length() > plugin.getConfig().getInt("passwords.maximum-length", 64)) {
             tell(uuid, "كلمة المرور غير صحيحة.");
             reopen(uuid);
             return;
         }
-        completeLogin(uuid, rawPassword.toCharArray());
+        completeLogin(uuid, rawPassword.toCharArray(), username);
     }
 
-    private void completeLogin(UUID uuid, char[] password) {
+    private void completeLogin(UUID uuid, char[] password, String username) {
         if (!submitWork(uuid, () -> {
             boolean success = false;
             boolean registered = false;
@@ -271,7 +267,7 @@ public final class AuthManager {
                         database.recordFailedLogin(uuid, attempts, lockUntil);
                         resultMessage = "كلمة المرور غير صحيحة.";
                     } else {
-                        database.recordSuccessfulLogin(uuid, account.username());
+                        database.recordSuccessfulLogin(uuid, username);
                         requireLaws = account.acceptedLawsVersion()
                                 < plugin.getConfig().getInt("laws.version", 1);
                         success = true;
