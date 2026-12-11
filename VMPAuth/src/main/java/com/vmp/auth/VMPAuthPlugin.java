@@ -14,6 +14,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.security.SecureRandom;
+import java.util.Base64;
 
 public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
     private AuthDatabase database;
@@ -79,6 +81,55 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length >= 2 && args[0].equalsIgnoreCase("invite")) {
+            if (sender instanceof Player player && !player.hasPermission("vmpauth.admin")) {
+                sender.sendMessage("§cليس لديك صلاحية لهذا الأمر.");
+                return true;
+            }
+            if (args.length < 2 || args.length > 3) {
+                sender.sendMessage("§eالاستخدام: /vmpauth invite <اسم_اللاعب> [مدة_بالساعات]");
+                return true;
+            }
+            String targetName = args[1];
+            if (targetName.length() < 1 || targetName.length() > 32
+                    || !targetName.matches("[\\p{L}\\p{N}_.-]+")) {
+                sender.sendMessage("§cاسم اللاعب غير صالح.");
+                return true;
+            }
+            long hours = 24L;
+            if (args.length == 3) {
+                try {
+                    hours = Long.parseLong(args[2]);
+                } catch (NumberFormatException exception) {
+                    sender.sendMessage("§cالمدة لازم تكون رقمًا من 1 إلى 168 ساعة.");
+                    return true;
+                }
+            }
+            if (hours < 1L || hours > 168L) {
+                sender.sendMessage("§cالمدة المسموحة من ساعة واحدة إلى 168 ساعة.");
+                return true;
+            }
+            try {
+                if (database.hasUsername(targetName)) {
+                    sender.sendMessage("§cاللاعب ده عنده حساب مسجل بالفعل.");
+                    return true;
+                }
+                byte[] random = new byte[24];
+                new SecureRandom().nextBytes(random);
+                String code = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+                java.util.Arrays.fill(random, (byte) 0);
+                long expiresAt = System.currentTimeMillis() + hours * 60L * 60L * 1000L;
+                database.createInvite(targetName, AuthDatabase.hashInviteCode(code), expiresAt);
+                sender.sendMessage("§aتم إنشاء دعوة تسجيل للاعب §f" + targetName + "§a.");
+                sender.sendMessage("§eالكود (ابعته للاعب على الخاص فقط): §f" + code);
+                sender.sendMessage("§7صالح لمدة " + hours + " ساعة، ويُستخدم مرة واحدة.");
+            } catch (SQLException exception) {
+                getLogger().severe("Could not create a registration invitation: " + exception.getMessage());
+                sender.sendMessage("§cتعذر إنشاء الدعوة بسبب مشكلة في قاعدة البيانات.");
+            }
+            return true;
+        }
+
         if (args.length >= 2 && args[0].equalsIgnoreCase("backup")
                 && args[1].equalsIgnoreCase("now")) {
             if (sender instanceof Player player && !player.hasPermission("vmpauth.admin")) {
@@ -102,7 +153,7 @@ public final class VMPAuthPlugin extends JavaPlugin implements CommandExecutor {
         }
 
         if (!(sender instanceof Player player)) {
-            sender.sendMessage("Usage: /vmpauth backup now");
+            sender.sendMessage("Usage: /vmpauth | /vmpauth invite <player> [hours] | /vmpauth backup now");
             return true;
         }
 
