@@ -1,0 +1,38 @@
+name: VMP Next Build
+
+on:
+  push:
+    branches:
+      - vmp-next
+  pull_request:
+    branches:
+      - vmp-next
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Build VMPCore
+        run: mvn --batch-mode --no-transfer-progress -DskipTests package
+
+      - name: Upload plugin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VMPCore
+          path: target/VMPCore.jar
+          if-no-files-found: error
+          retention-days: 14
